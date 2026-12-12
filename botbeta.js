@@ -6870,6 +6870,11 @@ async function handleCommand(
             // TOOL
             // ==============================
 
+            case "update": {
+                const result = await autoUpdate.handleCommand(api, event, user, args);
+                return api.sendMessage(result, event.threadID);
+            }
+
             case "help":
 
                 return api.sendMessage(
@@ -7672,12 +7677,6 @@ async function handleCommand(
                     return api.sendMessage(otaText, event.threadID);
                 }
 
-                return;
-            }
-
-            case "update": {
-                const updateText = await autoUpdate.handleCommand(api, event, user, args);
-                if (updateText) return api.sendMessage(updateText, event.threadID);
                 return;
             }
 

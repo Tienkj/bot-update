@@ -7,7 +7,7 @@ const crypto = require("crypto");
 const OWNER = "Tienkj";
 const REPO = "bot-update";
 const BRANCH = "main";
-const FILES = ["botbeta.js", "auto_update.js"];
+const FILES = ["botbeta.js", "auto_update.js", "xiaomi_ota.js"];
 
 function fail(message) {
     console.error("ERROR:", message);
@@ -67,7 +67,7 @@ function build(version, notes) {
     console.log("Da tao manifest.json cho stable " + version);
     console.log("SHA256:");
     for (const [name, info] of Object.entries(files)) console.log(name + "  " + info.sha256);
-    console.log("\nHay commit/push botbeta.js, auto_update.js va manifest.json len nhanh main.");
+    console.log("\nHay commit/push botbeta.js, auto_update.js, xiaomi_ota.js va manifest.json len nhanh main.");
 }
 
 const [command, version, ...noteParts] = process.argv.slice(2);

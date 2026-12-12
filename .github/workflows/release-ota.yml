@@ -1,0 +1,95 @@
+
+name: Build and Sign OTA
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - botbeta.js
+      - auto_update.js
+      - xiaomi_ota.js
+      - update_tool.js
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Calculate next version
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(node <<'NODE'
+          const fs = require('fs');
+
+          let current = '1.0.0';
+
+          if (fs.existsSync('manifest.json')) {
+            const wrapper = JSON.parse(
+              fs.readFileSync('manifest.json', 'utf8')
+            );
+            const payload = JSON.parse(wrapper.payload);
+            current = payload.channels.stable.version;
+          }
+
+          const parts = current.split('.').map(Number);
+
+          if (
+            parts.length !== 3 ||
+            parts.some(n => !Number.isInteger(n) || n < 0)
+          ) {
+            throw new Error('Version không hợp lệ: ' + current);
+          }
+
+          parts[2]++;
+          console.log(parts.join('.'));
+          NODE
+          )
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build and sign manifest
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -e
+          test -n "$UPDATE_PRIVATE_KEY"
+
+          trap 'rm -f update-private.pem' EXIT
+
+          printf '%s' "$UPDATE_PRIVATE_KEY" > update-private.pem
+          chmod 600 update-private.pem
+
+          node update_tool.js build "$VERSION" "Automatic OTA release $VERSION"
+
+      - name: Publish manifest
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add manifest.json
+
+          if git diff --cached --quiet; then
+            echo "Manifest không có thay đổi"
+            exit 0
+          fi
+
+          git commit -m "chore: publish OTA $VERSION"
+          git push origin HEAD:main

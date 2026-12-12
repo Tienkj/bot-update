@@ -7,7 +7,7 @@ const crypto = require("crypto");
 const OWNER = "Tienkj";
 const REPO = "bot-update";
 const BRANCH = "main";
-const FILES = ["botbeta.js", "auto_update.js"];
+const FILES = ["botbeta.js", "auto_update.js", "xiaomi_ota.js"];
 
 function fail(message) {
     console.error("ERROR:", message);

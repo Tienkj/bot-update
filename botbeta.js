@@ -5,6 +5,7 @@ const os = require("os");
 const path = require("path");
 const { exec } = require("child_process");
 const xiaomiOta = require("./xiaomi_ota");
+const autoUpdate = require("./auto_update");
 
 // MỚI: dùng để vẽ ảnh profile / leaderboard dạng card.
 // Cần cài thêm: npm install canvas
@@ -7674,6 +7675,12 @@ async function handleCommand(
                 return;
             }
 
+            case "update": {
+                const updateText = await autoUpdate.handleCommand(api, event, user, args);
+                if (updateText) return api.sendMessage(updateText, event.threadID);
+                return;
+            }
+
             case "hengio":
 
                 return api.sendMessage(
@@ -8597,6 +8604,7 @@ fca.login(
         console.log("");
 
         xiaomiOta.init({ db, saveDB, isAdmin, getDefaultThread: () => CONFIG.DEFAULT_THREAD_ID });
+        autoUpdate.init({ db, saveDB, isOwner, getDefaultThread: () => CONFIG.DEFAULT_THREAD_ID });
 
         fca.listenMqtt(
             {
@@ -8667,6 +8675,7 @@ fca.login(
                 checkAlarms(api);
                 checkDebtSeizures(api);
                 xiaomiOta.dailyCheck(api).catch(e => console.log("OTA daily error:", e.message));
+                autoUpdate.tick(api).catch(e => console.log("Auto update error:", e.message));
                 aiEconomyTick();
             },
             30 * 1000

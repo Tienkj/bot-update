@@ -1,0 +1,4 @@
+{
+  "payload": "{\"channels\":{\"stable\":{\"version\":\"1.0.1\",\"notes\":\"Ban cap nhat dau tien\",\"files\":{\"botbeta.js\":{\"url\":\"https://raw.githubusercontent.com/Tienkj/bot-update/main/botbeta.js\",\"sha256\":\"36af7705b74c326436dec647bb784c865e8a185de6cfb274b9f174a24d86c482\"},\"auto_update.js\":{\"url\":\"https://raw.githubusercontent.com/Tienkj/bot-update/main/auto_update.js\",\"sha256\":\"28d475cf74c6522fb21e3e5437d287e3f09b662b1538cb7a1a1dde6007bcd570\"}}}}}",
+  "sig": "2SNZlUTPoIAvBLvtiaol+Emw7oUOiI+q9qRXqxiOgmLt5Mw7+C1D0xicqpZRrQ00C7c8GfwpsdhZzvoZahsXBQ=="
+}

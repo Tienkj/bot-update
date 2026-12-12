@@ -278,6 +278,11 @@ function getUser(id, name) {
                 last: 0
             },
 
+            rps: {
+                winStreak: 0,
+                lossStreak: 0
+            },
+
             bank: {
                 amount: 0,
                 since: 0
@@ -350,6 +355,15 @@ function getUser(id, name) {
     // BUGFIX: user cũ tạo trước khi /fishing, /hunt có cooldown
     if (!u.fishing) u.fishing = { last: 0 };
     if (!u.hunt) u.hunt = { last: 0 };
+    if (!u.rps || typeof u.rps !== "object") {
+        u.rps = { winStreak: 0, lossStreak: 0 };
+    }
+    if (!Number.isSafeInteger(u.rps.winStreak) || u.rps.winStreak < 0) {
+        u.rps.winStreak = 0;
+    }
+    if (!Number.isSafeInteger(u.rps.lossStreak) || u.rps.lossStreak < 0) {
+        u.rps.lossStreak = 0;
+    }
 
     // Chỉ tự động cập nhật tên từ Facebook nếu:
     // - có tên thật (không phải fallback "Player"/"Unknown")
@@ -2337,7 +2351,7 @@ Rủ AI chơi (tag hoặc reply tin bot, không cần lệnh /):
 /rps keo | bua | bao
 → Kéo Búa Bao với bot, thắng +5.000đ, thua -2.500đ (miễn phí)
 /rps keo 10000  🆕
-→ Thêm số tiền cược để chơi, thắng ăn x2, thua mất đúng số cược
+→ Cược thắng nhận x2; thắng liên tiếp tăng x3, x4...; thua liên tiếp trừ x1.5, x2.5...
 
 /fishing
 → Câu cá ngẫu nhiên, nhận 5.000 - 100.000đ
@@ -2609,9 +2623,10 @@ function rpsGame(user, choice, betArg) {
         );
     }
 
-    // FIX (MỚI): giờ có thể cược tiền, nếu không nhập số tiền thì chơi
-    // như cũ (thắng cố định +5.000, thua -2.500)
+    // Chơi không cược vẫn giữ mức thưởng/phạt cố định như trước.
     let bet = null;
+    let winMultiplier = 0;
+    let lossMultiplier = 0;
 
     if (betArg !== undefined) {
 
@@ -2621,8 +2636,12 @@ function rpsGame(user, choice, betArg) {
             return "❌ Số tiền cược không hợp lệ.";
         }
 
-        if (!canUseBet(user, bet)) {
-            return `💸 Không đủ tiền. Số dư: ${formatMoney(user.coins)}`;
+        winMultiplier = 2 + user.rps.winStreak;
+        lossMultiplier = 1.5 + user.rps.lossStreak;
+        const maxLoss = Math.round(bet * lossMultiplier);
+
+        if (!canUseBet(user, maxLoss)) {
+            return `💸 Cần ít nhất ${formatMoney(maxLoss)} để đủ trả mức thua có thể xảy ra. Số dư: ${formatMoney(user.coins)}`;
         }
     }
 
@@ -2636,6 +2655,10 @@ function rpsGame(user, choice, betArg) {
 
         result = "🤝 HÒA";
         profit = 0;
+        if (bet !== null) {
+            user.rps.winStreak = 0;
+            user.rps.lossStreak = 0;
+        }
 
     } else if (
         (choice === "keo" && bot === "bao") ||
@@ -2644,18 +2667,28 @@ function rpsGame(user, choice, betArg) {
     ) {
 
         result = "🎉 BẠN THẮNG";
-        profit = bet !== null ? bet * 2 : 5000;
+        profit = bet !== null ? Math.round(bet * winMultiplier) : 5000;
 
         addCoins(user, profit);
         user.stats.wins++;
 
+        if (bet !== null) {
+            user.rps.winStreak++;
+            user.rps.lossStreak = 0;
+        }
+
     } else {
 
         result = "💀 BẠN THUA";
-        profit = bet !== null ? -bet : -2500;
+        profit = bet !== null ? -Math.round(bet * lossMultiplier) : -2500;
 
         addCoins(user, profit);
         user.stats.losses++;
+
+        if (bet !== null) {
+            user.rps.lossStreak++;
+            user.rps.winStreak = 0;
+        }
     }
 
     user.stats.games++;
@@ -2668,7 +2701,9 @@ function rpsGame(user, choice, betArg) {
         `✊ KÉO BÚA BAO\n\n` +
         `👤 Bạn: ${choice}${bet !== null ? ` (cược ${formatMoney(bet)})` : ""}\n` +
         `🤖 Bot: ${bot}\n\n` +
+        `${bet !== null && profit !== 0 ? `📈 Hệ số: x${profit > 0 ? winMultiplier : lossMultiplier}\n` : ""}` +
         `${result}${profit !== 0 ? `\n💰 ${formatMoneySigned(profit)}` : ""}\n\n` +
+        `${bet !== null ? `🔥 Chuỗi thắng: ${user.rps.winStreak} | Chuỗi thua: ${user.rps.lossStreak}\n` : ""}` +
         `💰 Số dư: ${formatMoney(user.coins)}\n` +
         `⭐ EXP: ${user.exp}/${requiredExp(user.level)}`
     );

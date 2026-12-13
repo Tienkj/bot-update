@@ -82,6 +82,14 @@ function build(version, notes, channel = "stable") {
     }
 
     channels[channel] = { version, notes: notes || "", files };
+    for (const [channelName, release] of Object.entries(channels)) {
+        const branch = BRANCHES[channelName];
+        if (!branch || !release.files || typeof release.files !== "object") continue;
+        for (const fileName of Object.keys(release.files)) {
+            release.files[fileName].url =
+                "https://raw.githubusercontent.com/" + OWNER + "/" + REPO + "/" + branch + "/" + fileName;
+        }
+    }
 
     const payload = JSON.stringify({ channels });
     const privateKey = crypto.createPrivateKey(fs.readFileSync("update-private.pem", "utf8"));

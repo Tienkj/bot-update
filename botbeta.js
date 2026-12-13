@@ -221,6 +221,46 @@ function saveDB() {
 // Không bao giờ dùng nó để ghi đè tên đã lưu.
 const FALLBACK_NAMES = ["Unknown", "Player"];
 
+function ensureShopState(user) {
+    if (!user.shop || typeof user.shop !== "object") {
+        user.shop = {};
+    }
+
+    const shop = user.shop;
+
+    if (!shop.gear || typeof shop.gear !== "object") shop.gear = {};
+    for (const key of ["fishing", "work", "hunt"]) {
+        if (!Number.isSafeInteger(shop.gear[key]) || shop.gear[key] < 0) {
+            shop.gear[key] = 0;
+        }
+    }
+
+    if (!shop.items || typeof shop.items !== "object") shop.items = {};
+    for (const [key, count] of Object.entries(shop.items)) {
+        if (!Number.isSafeInteger(count) || count < 0) {
+            delete shop.items[key];
+        }
+    }
+
+    if (!Array.isArray(shop.badges)) shop.badges = [];
+    if (!Array.isArray(shop.themes)) shop.themes = [];
+    if (!shop.properties || typeof shop.properties !== "object") shop.properties = {};
+    for (const [key, count] of Object.entries(shop.properties)) {
+        if (!Number.isSafeInteger(count) || count < 0) {
+            delete shop.properties[key];
+        }
+    }
+
+    if (!shop.boosts || typeof shop.boosts !== "object") shop.boosts = {};
+    if (!Number.isFinite(shop.boosts.expUntil)) shop.boosts.expUntil = 0;
+    if (!Number.isFinite(shop.boosts.workUntil)) shop.boosts.workUntil = 0;
+    if (!shop.equipped || typeof shop.equipped !== "object") shop.equipped = {};
+    if (typeof shop.equipped.badge !== "string") shop.equipped.badge = "";
+    if (typeof shop.equipped.theme !== "string") shop.equipped.theme = "default";
+    if (typeof shop.rentClaimDate !== "string") shop.rentClaimDate = "";
+    if (!Number.isFinite(shop.debtShieldUntil)) shop.debtShieldUntil = 0;
+}
+
 function getUser(id, name) {
 
     if (!db.users[id]) {
@@ -279,6 +319,18 @@ function getUser(id, name) {
 
             hunt: {
                 last: 0
+            },
+
+            shop: {
+                gear: { fishing: 0, work: 0, hunt: 0 },
+                items: {},
+                badges: [],
+                themes: [],
+                properties: {},
+                boosts: { expUntil: 0, workUntil: 0 },
+                equipped: { badge: "", theme: "default" },
+                rentClaimDate: "",
+                debtShieldUntil: 0
             },
 
             rps: {
@@ -366,6 +418,12 @@ function getUser(id, name) {
     }
     if (!Number.isSafeInteger(u.rps.lossStreak) || u.rps.lossStreak < 0) {
         u.rps.lossStreak = 0;
+    }
+    ensureShopState(u);
+    for (const debt of u.debts) {
+        if (debt && typeof debt === "object" && typeof debt.extensionUsed !== "boolean") {
+            debt.extensionUsed = false;
+        }
     }
 
     // Chỉ tự động cập nhật tên từ Facebook nếu:
@@ -801,9 +859,13 @@ function requiredExp(level) {
     return level * 500;
 }
 
+function expMultiplier(user) {
+    return user.shop?.boosts?.expUntil > Date.now() ? 2 : 1;
+}
+
 function addExp(user, amount) {
 
-    user.exp += amount;
+    user.exp += Math.round(amount * expMultiplier(user));
 
     let levelUp = false;
 
@@ -929,9 +991,13 @@ function refreshDebtStatus(user) {
         now - user.lastDebtSeizeAt >= 86400000 &&
         guard < 366
     ) {
-        const msg = seizeDebtRound(user);
-
-        if (msg) notifications.push(msg);
+        if (user.shop?.debtShieldUntil > now) {
+            user.shop.debtShieldUntil = 0;
+            notifications.push("🛡️ Khiên nợ đã chặn một lần siết nợ hôm nay.");
+        } else {
+            const msg = seizeDebtRound(user);
+            if (msg) notifications.push(msg);
+        }
 
         user.lastDebtSeizeAt += 86400000;
         guard++;
@@ -2100,7 +2166,9 @@ Bot trả lời bằng Gemini khi:
 /work → Đi làm
 /daily → Thưởng hằng ngày
 /balance → Xem tiền
+/money → Bí danh của /balance
 /profile → Hồ sơ (/profile the = ảnh)
+/mac huyhieu|theme <mã> → Trang bị đồ trang trí
 /leaderboard → BXH (/leaderboard the = ảnh)
 /bank → Tiết kiệm (gui / rut <tiền>)
 /give <tiền> → (Reply) tặng tiền
@@ -2114,11 +2182,16 @@ Bot trả lời bằng Gemini khi:
     shop: () => `
 🛒 SHOP & VAY NỢ
 
-/shop → Cửa hàng
-/shop mua mauten → Mua quyền đổi màu tên
+/shop → Cửa hàng theo danh mục, có ưu đãi mỗi ngày
+/shop mua <mã> [số lượng] → Mua vật phẩm
+/shop mua giahanno #ID → Gia hạn khoản vay 3 ngày
+/tuido → Xem vật phẩm, nâng cấp và tài sản
+/dung <mã> → Dùng bùa/vé/khiên
+/thue → Nhận tiền thuê nhà/xe mỗi ngày
+/mac huyhieu|theme <mã> → Trang bị đồ trang trí đã mua
 /danhhieu <chữ> → Đặt danh hiệu
 /mauten 🔴 → Đổi màu/biệt danh
-/vevip → Dùng vé Daily
+/vevip → Dùng vé reset Daily
 
 💳 VAY NỢ
 /vay 5tr 3ngay → Vay (hạn: ngày/tuần/tháng/năm)
@@ -2194,8 +2267,8 @@ const HELP_ALIASES = {
     thoitiet: "thoitiet", weather: "thoitiet", thoi: "thoitiet",
     tool: "tool", tools: "tool", hengio: "tool",
     ai: "ai", chat: "ai", gemini: "ai",
-    kinhte: "kinhte", economy: "kinhte", tien: "kinhte",
-    shop: "shop", vay: "shop", no: "shop",
+    kinhte: "kinhte", economy: "kinhte", tien: "kinhte", money: "kinhte",
+    shop: "shop", vay: "shop", no: "shop", tuido: "shop",
     nhom: "nhom", group: "nhom", quanly: "nhom",
     admin: "admin",
     ota: "ota", xiaomi: "ota",
@@ -2540,7 +2613,7 @@ function diceGame(user, args) {
         `🎲 XÚC XẮC\n\n` +
         `[ ${a} ] [ ${b} ] [ ${c} ]\n\n` +
         `Tổng: ${total}\n` +
-        `⭐ +20 EXP\n\n` +
+        `⭐ +${Math.round(20 * expMultiplier(user))} EXP\n\n` +
         `💡 Mẹo: /dice chan <tiền> hoặc /dice le <tiền> để cược`
     );
 }
@@ -2973,7 +3046,7 @@ function numberGame(user, senderID, args) {
             `🔢 Số: ${guess}\n` +
             `🎯 Lượt đoán: ${game.attempts}\n\n` +
             `💰 ${formatMoneySigned(reward)}\n` +
-            `⭐ +100 EXP`
+            `⭐ +${Math.round(100 * expMultiplier(user))} EXP`
         );
     }
 
@@ -3061,7 +3134,7 @@ function mathGame(user, senderID, args) {
         return (
             `🎉 CHÍNH XÁC!\n\n` +
             `💰 +15.000 đồng\n` +
-            `⭐ +80 EXP`
+            `⭐ +${Math.round(80 * expMultiplier(user))} EXP`
         );
     }
 
@@ -3135,7 +3208,7 @@ function quizGame(user, senderID, args) {
         return (
             `🎉 CHÍNH XÁC!\n\n` +
             `💰 +20.000 đồng\n` +
-            `⭐ +90 EXP`
+            `⭐ +${Math.round(90 * expMultiplier(user))} EXP`
         );
     }
 
@@ -3217,7 +3290,7 @@ function scrambleGame(user, senderID, args) {
         return (
             `🎉 CHÍNH XÁC! Từ đúng là "${game.word.toUpperCase()}"\n\n` +
             `💰 +15.000 đồng\n` +
-            `⭐ +70 EXP`
+            `⭐ +${Math.round(70 * expMultiplier(user))} EXP`
         );
     }
 
@@ -3603,8 +3676,10 @@ function fishing(user) {
     ];
 
     const fish = pick(fishes);
+    const gearLevel = user.shop?.gear?.fishing || 0;
+    const reward = Math.round(fish[1] * (1 + gearLevel * 0.1));
 
-    addCoins(user, fish[1]);
+    addCoins(user, reward);
     addExp(user, 50);
 
     user.fishing.last = now;
@@ -3614,8 +3689,9 @@ function fishing(user) {
     return (
         `🎣 CÂU CÁ\n\n` +
         `Bạn câu được ${fish[0]}!\n\n` +
-        `💰 ${formatMoneySigned(fish[1])}\n` +
-        `⭐ +50 EXP\n\n` +
+        `💰 ${formatMoneySigned(reward)}\n` +
+        `⭐ +${Math.round(50 * expMultiplier(user))} EXP\n\n` +
+        `${gearLevel > 0 ? `🧰 Dụng cụ cấp ${gearLevel}: +${gearLevel * 10}%\n` : ""}` +
         `⏳ Nghỉ ${Math.round(cooldown / 60000)} phút mới câu lại được`
     );
 }
@@ -3653,8 +3729,12 @@ function hunt(user) {
     ];
 
     const event = pick(events);
+    const gearLevel = user.shop?.gear?.hunt || 0;
+    const reward = event[1] > 0
+        ? Math.round(event[1] * (1 + gearLevel * 0.1))
+        : event[1];
 
-    addCoins(user, event[1]);
+    addCoins(user, reward);
 
     addExp(user, 40);
 
@@ -3665,7 +3745,8 @@ function hunt(user) {
     return (
         `🏹 SĂN KHO BÁU\n\n` +
         `${event[0]}\n\n` +
-        `💰 ${formatMoneySigned(event[1])}\n\n` +
+        `💰 ${formatMoneySigned(reward)}\n` +
+        `${gearLevel > 0 && reward > 0 ? `🗡️ Vũ khí cấp ${gearLevel}: +${gearLevel * 10}%\n\n` : "\n"}` +
         `⏳ Nghỉ ${Math.round(cooldown / 60000)} phút mới đi săn lại được`
     );
 }
@@ -3705,8 +3786,13 @@ function work(user) {
 
     const job = pick(jobs);
 
-    const reward =
-        rand(job[1], job[2]);
+    const gearLevel = user.shop?.gear?.work || 0;
+    const workBonus = user.shop?.boosts?.workUntil > now ? 1.25 : 1;
+    const reward = Math.round(
+        rand(job[1], job[2]) *
+        (1 + gearLevel * 0.1) *
+        workBonus
+    );
 
     addCoins(user, reward);
     addExp(user, 40);
@@ -3719,7 +3805,9 @@ function work(user) {
         `💼 ĐI LÀM\n\n` +
         `${job[0]}\n\n` +
         `💰 Kiếm được: ${formatMoneySigned(reward)}\n` +
-        `⭐ +40 EXP\n\n` +
+        `⭐ +${Math.round(40 * expMultiplier(user))} EXP\n\n` +
+        `${gearLevel > 0 ? `🧰 Dụng cụ cấp ${gearLevel}: +${gearLevel * 10}%\n` : ""}` +
+        `${workBonus > 1 ? "✨ Bùa làm việc: +25%\n" : ""}` +
         `⏳ Nghỉ ${Math.round(cooldown / 60000)} phút mới đi làm lại được`
     );
 }
@@ -3790,7 +3878,7 @@ function daily(user) {
     return (
         `🎁 DAILY REWARD\n\n` +
         `💰 ${formatMoneySigned(reward)}\n` +
-        `⭐ +100 EXP\n` +
+        `⭐ +${Math.round(100 * expMultiplier(user))} EXP\n` +
         `🔥 Streak: ${user.daily.streak} ngày`
     );
 }
@@ -3829,15 +3917,24 @@ function profile(user) {
 
     // Tách title ra ngoài
     const titleDisplay = user.title ? ` [${user.title}]` : "";
+    const badge = getEquippedBadge(user);
+    const propertySummary = getPropertySummary(user);
+    const cosmeticLine =
+        badge || user.shop.equipped.theme !== "default"
+            ? `\n🎨 Giao diện: ${PROFILE_THEME_NAMES[user.shop.equipped.theme] || "Mặc định"}` +
+              `${badge ? ` · Huy hiệu: ${badge.icon} ${badge.name}` : ""}\n`
+            : "";
 
     return (
         `👤 PROFILE\n\n` +
-        `Tên: ${user.name}${titleDisplay}\n` +
+        `Tên: ${badge ? `${badge.icon} ` : ""}${user.name}${titleDisplay}\n` +
+        cosmeticLine +
         `🏆 Level: ${user.level}\n` +
         `⭐ EXP: ${user.exp}/${requiredExp(user.level)}\n` +
         `💰 Tiền mặt: ${formatMoney(user.coins)}\n` +
         `🏦 Tiết kiệm: ${formatMoney(user.bank.amount)}\n` +
         debtLine +
+        (propertySummary ? `\n${propertySummary}\n` : "") +
         `\n🎮 Games: ${user.stats.games}\n` +
         `🏆 Wins: ${user.stats.wins}\n` +
         `💀 Losses: ${user.stats.losses}\n` +
@@ -3909,6 +4006,13 @@ function drawRoundedRect(ctx, x, y, width, height, radius) {
     ctx.closePath();
 }
 
+const PROFILE_THEME_PALETTES = {
+    default: ["#1f2937", "#0f172a", "#6366f1", "#a855f7"],
+    theme_bien: ["#0f766e", "#082f49", "#22d3ee", "#2563eb"],
+    theme_hoanghon: ["#9a3412", "#4c1d95", "#fb923c", "#e11d48"],
+    theme_kimcuong: ["#334155", "#172554", "#67e8f9", "#818cf8"]
+};
+
 // Trả về đường dẫn file PNG đã vẽ, hoặc null nếu chưa cài package "canvas".
 function renderProfileCard(user) {
     if (!canvasLib) return null;
@@ -3919,10 +4023,13 @@ function renderProfileCard(user) {
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext("2d");
 
-    // Nền gradient tối
+    const theme =
+        PROFILE_THEME_PALETTES[user.shop?.equipped?.theme] ||
+        PROFILE_THEME_PALETTES.default;
+
     const bg = ctx.createLinearGradient(0, 0, width, height);
-    bg.addColorStop(0, "#1f2937");
-    bg.addColorStop(1, "#0f172a");
+    bg.addColorStop(0, theme[0]);
+    bg.addColorStop(1, theme[1]);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
@@ -3940,8 +4047,8 @@ function renderProfileCard(user) {
         avatarX - avatarR, avatarY - avatarR,
         avatarX + avatarR, avatarY + avatarR
     );
-    avatarGradient.addColorStop(0, "#6366f1");
-    avatarGradient.addColorStop(1, "#a855f7");
+    avatarGradient.addColorStop(0, theme[2]);
+    avatarGradient.addColorStop(1, theme[3]);
     ctx.beginPath();
     ctx.arc(avatarX, avatarY, avatarR, 0, Math.PI * 2);
     ctx.fillStyle = avatarGradient;
@@ -3959,7 +4066,8 @@ function renderProfileCard(user) {
     ctx.fillStyle = "#ffffff";
     ctx.font = "bold 32px sans-serif";
     const titleSuffix = user.title ? `  [${user.title}]` : "";
-    ctx.fillText(`${user.name}${titleSuffix}`, 210, 90);
+    const badge = getEquippedBadge(user);
+    ctx.fillText(`${badge ? `${badge.icon} ` : ""}${user.name}${titleSuffix}`, 210, 90);
 
     ctx.fillStyle = "#a5b4fc";
     ctx.font = "22px sans-serif";
@@ -4002,6 +4110,13 @@ function renderProfileCard(user) {
 
     if (totalDebt > 0) {
         stats.splice(2, 0, ["💳 Nợ", `${formatMoney(totalDebt)}${overdueCount > 0 ? " (SIẾT NỢ)" : ""}`]);
+    }
+    const assetCount = SHOP_PROPERTIES.reduce(
+        (total, item) => total + (user.shop?.properties?.[item.id] || 0),
+        0
+    );
+    if (assetCount > 0) {
+        stats.push(["🏠 Tài sản", `${assetCount} món`]);
     }
 
     const colX = [60, 400];
@@ -4512,7 +4627,8 @@ const RESTRICTED_WHEN_BANNED = new Set([
     "doanchu", "mathgame", "higher", "lucky", "slots", "fishing",
     "hunt", "work", "daily", "give", "bank", "shop", "vay", "tra",
     "xidach", "duangua", "duaxe", "xoso", "caro", "danh", "oaq",
-    "nhiemvu", "tra", "danhhieu", "vevip", "mauten",
+    "nhiemvu", "tra", "danhhieu", "vevip", "mauten", "tuido", "dung",
+    "mac", "thue",
     "vongquay", "thachdau", "rutbai", "xocdia"
 ]);
 
@@ -4520,82 +4636,416 @@ const RESTRICTED_WHEN_BANNED = new Set([
 // SHOP / VIP / DANH HIỆU (MỚI)
 // ============================================================
 
-const SHOP_ITEMS = [
+const SHOP_GEAR = [
     {
-        id: "danhhieu",
-        name: "🏷️ Danh hiệu tuỳ chỉnh",
-        price: 30000,
-        desc: "Mở khoá quyền đặt danh hiệu riêng bằng /danhhieu <chữ>"
+        id: "cancau",
+        name: "🎣 Cần câu",
+        gear: "fishing",
+        prices: [50000, 100000, 200000, 400000, 800000],
+        desc: "+10% tiền /fishing mỗi cấp"
     },
     {
-        id: "mauten",
-        name: "🎨 Đổi màu tên",
-        price: 20000,
-        desc: "Mở khoá /mauten <emoji> để đổi biệt danh/màu tên trong nhóm"
+        id: "dungcu",
+        name: "🧰 Dụng cụ làm việc",
+        gear: "work",
+        prices: [50000, 100000, 200000, 400000, 800000],
+        desc: "+10% lương /work mỗi cấp"
     },
     {
-        id: "vevip",
-        name: "🎫 Vé làm mới Daily / chơi lại",
-        price: 50000,
-        desc: "Dùng /vevip để nhận Daily ngay, không cần chờ (vé chơi lại không giới hạn nếu mua nhiều)"
+        id: "vukhi",
+        name: "🏹 Vũ khí săn",
+        gear: "hunt",
+        prices: [50000, 100000, 200000, 400000, 800000],
+        desc: "+10% tiền thưởng /hunt mỗi cấp"
     }
 ];
 
+const SHOP_CONSUMABLES = [
+    { id: "buax2exp", name: "✨ Bùa x2 EXP", price: 100000, desc: "x2 EXP · 1 giờ", effect: "exp" },
+    { id: "butienwork", name: "💼 Bùa lương", price: 150000, desc: "+25% /work · 1 giờ", effect: "work" },
+    { id: "veresetwork", name: "⏱️ Vé reset /work", price: 25000, desc: "Reset cooldown /work", effect: "resetWork" },
+    { id: "veresetcau", name: "🎣 Vé reset /fishing", price: 30000, desc: "Reset cooldown /fishing", effect: "resetFishing" },
+    { id: "veresetsan", name: "🏹 Vé reset /hunt", price: 20000, desc: "Reset cooldown /hunt", effect: "resetHunt" },
+    { id: "vevip", name: "🎫 Vé reset /daily", price: 50000, desc: "Nhận Daily ngay", effect: "resetDaily" },
+    { id: "khienno", name: "🛡️ Khiên nợ", price: 100000, desc: "Chặn siết nợ 1 lần · 24 giờ", effect: "debtShield" }
+];
+
+const SHOP_COSMETICS = [
+    { id: "huyhieu_bac", kind: "badge", name: "🥈 Huy hiệu bạc", icon: "🥈", price: 25000 },
+    { id: "huyhieu_vang", kind: "badge", name: "🥇 Huy hiệu vàng", icon: "🥇", price: 100000 },
+    { id: "huyhieu_kimcuong", kind: "badge", name: "💎 Huy hiệu kim cương", icon: "💎", price: 500000 },
+    { id: "theme_bien", kind: "theme", name: "🌊 Theme đại dương", price: 50000 },
+    { id: "theme_hoanghon", kind: "theme", name: "🌇 Theme hoàng hôn", price: 200000 },
+    { id: "theme_kimcuong", kind: "theme", name: "💠 Theme kim cương", price: 500000 }
+];
+
+const PROFILE_THEME_NAMES = {
+    default: "Mặc định",
+    theme_bien: "Đại dương",
+    theme_hoanghon: "Hoàng hôn",
+    theme_kimcuong: "Kim cương"
+};
+
+const SHOP_PROPERTIES = [
+    { id: "nhacap4", name: "🏠 Nhà cấp 4", price: 1000000, type: "house" },
+    { id: "nhapho", name: "🏡 Nhà phố", price: 10000000, type: "house" },
+    { id: "bietthu", name: "🏰 Biệt thự", price: 50000000, type: "house" },
+    { id: "xemay", name: "🛵 Xe máy", price: 1000000, type: "vehicle" },
+    { id: "oto", name: "🚗 Ô tô", price: 10000000, type: "vehicle" },
+    { id: "sieuxe", name: "🏎️ Siêu xe", price: 50000000, type: "vehicle" }
+];
+
+const SHOP_LICENSES = [
+    { id: "danhhieu", name: "🏷️ Danh hiệu tuỳ chỉnh", price: 30000, desc: "Mở /danhhieu" },
+    { id: "mauten", name: "🎨 Đổi màu tên", price: 20000, desc: "Mở /mauten" }
+];
+
+const SHOP_DISCOUNT_ITEMS = [
+    ...SHOP_GEAR,
+    ...SHOP_CONSUMABLES,
+    ...SHOP_COSMETICS,
+    ...SHOP_PROPERTIES,
+    ...SHOP_LICENSES
+];
+
+const SHOP_DAY_MS = 86400000;
+const SHOP_DISCOUNT_RATE = 0.1;
+const SHOP_RENT_RATE = 0.001;
+
+function vietnamDateKey(timestamp = Date.now()) {
+    return new Date(timestamp).toLocaleDateString(
+        "en-CA",
+        { timeZone: "Asia/Ho_Chi_Minh" }
+    );
+}
+
+function getDailyShopSale() {
+    const date = vietnamDateKey();
+    let hash = 0;
+    for (const char of date) {
+        hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+    }
+
+    return {
+        date,
+        item: SHOP_DISCOUNT_ITEMS[hash % SHOP_DISCOUNT_ITEMS.length]
+    };
+}
+
+function getShopItem(id) {
+    return SHOP_DISCOUNT_ITEMS.find(item => item.id === id) ||
+        SHOP_GEAR.find(item => item.id === id) ||
+        SHOP_CONSUMABLES.find(item => item.id === id) ||
+        SHOP_COSMETICS.find(item => item.id === id) ||
+        SHOP_PROPERTIES.find(item => item.id === id) ||
+        SHOP_LICENSES.find(item => item.id === id);
+}
+
+function shopItemUnitPrice(item, user, levelOffset = 0) {
+    if (item.gear) {
+        const level = user.shop.gear[item.gear] || 0;
+        return item.prices[level + levelOffset] || 0;
+    }
+
+    return item.price || 0;
+}
+
+function discountedPrice(price, itemId, sale) {
+    return Math.max(
+        1,
+        Math.round(price * (sale.item.id === itemId ? 1 - SHOP_DISCOUNT_RATE : 1))
+    );
+}
+
+function getEquippedBadge(user) {
+    return SHOP_COSMETICS.find(
+        item => item.kind === "badge" && item.id === user.shop?.equipped?.badge
+    ) || null;
+}
+
+function getPropertySummary(user) {
+    const properties = SHOP_PROPERTIES
+        .filter(item => (user.shop?.properties?.[item.id] || 0) > 0)
+        .map(item => `${item.name} ×${user.shop.properties[item.id]}`);
+
+    return properties.length ? `🏠 Tài sản: ${properties.join(", ")}` : "";
+}
+
 function shopCommand(user, args) {
+    ensureShopState(user);
+
+    const sale = getDailyShopSale();
+    const saleLabel =
+        `🔥 ƯU ĐÃI HÔM NAY (${sale.date}): ${sale.item.name} giảm 10%`;
 
     if (!args.length) {
+        const gearLines = SHOP_GEAR.map(item => {
+            const level = user.shop.gear[item.gear] || 0;
+            const price = level < item.prices.length
+                ? formatMoney(discountedPrice(shopItemUnitPrice(item, user), item.id, sale))
+                : "đã đạt tối đa";
+            return `${item.name} — cấp ${level}/5 · ${price} · ${item.id} (${item.desc})`;
+        }).join("\n\n");
+        const formatItems = items => items.map(item => {
+            const price = discountedPrice(item.price, item.id, sale);
+            return `${item.name} — ${formatMoney(price)} · ${item.id}${item.desc ? ` (${item.desc})` : ""}`;
+        }).join("\n\n");
 
         return (
-            `🛒 CỬA HÀNG\n\n` +
-            SHOP_ITEMS.map(
-                item =>
-                    `${item.name}\n` +
-                    `💰 ${formatMoney(item.price)} — mã: ${item.id}\n` +
-                    `${item.desc}\n`
-            ).join("\n") +
-            `\nMua bằng: /shop mua <mã>`
+            `🛒 CỬA HÀNG\n${saleLabel}\n\n` +
+            `🧰 NÂNG CẤP\n${gearLines}\n\n` +
+            `✨ BÙA & VÉ\n${formatItems(SHOP_CONSUMABLES)}\n\n` +
+            `🎨 HUY HIỆU & THEME\n${formatItems(SHOP_COSMETICS)}\n\n` +
+            `🏠 NHÀ & XE (thuê ${SHOP_RENT_RATE * 100}% giá trị/ngày)\n${formatItems(SHOP_PROPERTIES)}\n\n` +
+            `🏷️ TIỆN ÍCH\n${formatItems(SHOP_LICENSES)}\n` +
+            `Gia hạn khoản vay #ID thêm 3 ngày: 10% dư nợ — /shop mua giahanno #ID\n\n` +
+            `Mua: /shop mua <mã> [số lượng]\n` +
+            `Dùng: /dung <mã> · Xem đồ: /tuido · Nhận thuê: /thue`
         );
     }
 
     if (args[0].toLowerCase() !== "mua") {
-        return "❌ Dùng: /shop mua <mã>";
+        return "❌ Dùng: /shop mua <mã> [số lượng] (gia hạn nợ: /shop mua giahanno #ID)";
     }
 
     const id = (args[1] || "").toLowerCase();
+    if (id === "giahanno") {
+        const targetId = Number(String(args[2] || "").replace(/^#/, ""));
+        const debt = user.debts.find(item => item.id === targetId && item.amount > 0);
+        if (!debt) return "❌ Không tìm thấy khoản vay còn nợ đó.";
+        if (!Number.isFinite(debt.dueAt) || debt.overdue || debt.dueAt <= Date.now()) {
+            return "❌ Chỉ gia hạn được khoản vay chưa quá hạn.";
+        }
+        if (debt.extensionUsed) return "❌ Khoản vay này đã được gia hạn một lần.";
+        if ((debt.termDays || 0) + 3 > CONFIG.LOAN_MAX_TERM_DAYS) {
+            return `❌ Thời hạn sau gia hạn không được vượt ${CONFIG.LOAN_MAX_TERM_DAYS} ngày.`;
+        }
 
-    const item = SHOP_ITEMS.find(i => i.id === id);
+        const fee = Math.max(1, Math.ceil(debt.amount * 0.1));
+        if (user.coins < fee) {
+            return `💸 Phí gia hạn là ${formatMoney(fee)}; số dư hiện tại ${formatMoney(user.coins)}.`;
+        }
 
-    if (!item) {
-        return "❌ Không tìm thấy sản phẩm. Gõ /shop để xem danh sách.";
+        addCoins(user, -fee);
+        debt.dueAt += 3 * SHOP_DAY_MS;
+        debt.termDays = (debt.termDays || 0) + 3;
+        debt.extensionUsed = true;
+        addHistory(user, `Gia hạn khoản vay #${targetId} thêm 3 ngày (-${formatMoney(fee)})`);
+        saveDB();
+        return `✅ Đã gia hạn khoản vay #${targetId} thêm 3 ngày.\n💸 Phí: ${formatMoney(fee)}\n⏳ Hạn mới: ${new Date(debt.dueAt).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}`;
     }
 
-    if (user.coins < item.price) {
-        return `💸 Không đủ tiền. Cần ${formatMoney(item.price)}, bạn có ${formatMoney(user.coins)}`;
+    const item = getShopItem(id);
+    if (!item) return "❌ Không tìm thấy sản phẩm. Gõ /shop để xem danh sách.";
+
+    const quantity = args[2] === undefined ? 1 : Number(args[2]);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > 100) {
+        return "❌ Số lượng phải là số nguyên từ 1 đến 100.";
     }
 
-    addCoins(user, -item.price);
+    const level = item.gear ? user.shop.gear[item.gear] || 0 : 0;
+    if (item.gear && level + quantity > 5) {
+        return `❌ ${item.name} tối đa cấp 5; hiện đang cấp ${level}.`;
+    }
 
-    if (item.id === "danhhieu") {
+    if (SHOP_LICENSES.includes(item) &&
+        ((item.id === "danhhieu" && user.canSetTitle) ||
+         (item.id === "mauten" && user.canSetColor))) {
+        return "✅ Bạn đã mở khoá sản phẩm này rồi.";
+    }
 
+    if (SHOP_LICENSES.includes(item) && quantity !== 1) {
+        return "❌ Quyền mở khoá chỉ mua từng món một.";
+    }
+
+    if (SHOP_COSMETICS.includes(item)) {
+        const owned = item.kind === "badge" ? user.shop.badges : user.shop.themes;
+        if (owned.includes(item.id)) return "✅ Bạn đã sở hữu sản phẩm này rồi.";
+        if (quantity !== 1) return "❌ Vật phẩm trang trí chỉ mua từng món một.";
+    }
+
+    let baseCost = 0;
+    for (let i = 0; i < quantity; i++) {
+        baseCost += shopItemUnitPrice(item, user, i);
+    }
+    const cost = discountedPrice(baseCost, item.id, sale);
+
+    if (!Number.isSafeInteger(cost) || cost <= 0) {
+        return "❌ Không thể tính giá sản phẩm này.";
+    }
+    if (user.coins < cost) {
+        return `💸 Không đủ tiền. Cần ${formatMoney(cost)}, bạn có ${formatMoney(user.coins)}.`;
+    }
+
+    addCoins(user, -cost);
+
+    if (item.gear) {
+        user.shop.gear[item.gear] += quantity;
+    } else if (SHOP_CONSUMABLES.includes(item)) {
+        user.shop.items[item.id] = (user.shop.items[item.id] || 0) + quantity;
+    } else if (SHOP_COSMETICS.includes(item)) {
+        const owned = item.kind === "badge" ? user.shop.badges : user.shop.themes;
+        owned.push(item.id);
+    } else if (SHOP_PROPERTIES.includes(item)) {
+        user.shop.properties[item.id] = (user.shop.properties[item.id] || 0) + quantity;
+    } else if (item.id === "danhhieu") {
         user.canSetTitle = true;
-
     } else if (item.id === "mauten") {
-
         user.canSetColor = true;
-
-    } else if (item.id === "vevip") {
-
-        user.resetTickets++;
     }
 
-    addHistory(user, `Mua ${item.name} (-${formatMoney(item.price)})`);
+    addHistory(user, `Mua ${item.name} ×${quantity} (-${formatMoney(cost)})`);
 
     saveDB();
 
     return (
-        `✅ Đã mua: ${item.name}\n\n` +
+        `✅ Đã mua: ${item.name} ×${quantity}\n` +
+        `${sale.item.id === item.id ? "🔥 Đã áp dụng giảm giá 10% hôm nay.\n" : ""}` +
+        `💸 Đã trả: ${formatMoney(cost)}\n\n` +
         `💵 Số dư: ${formatMoney(user.coins)}`
     );
+}
+
+function inventoryCommand(user) {
+    ensureShopState(user);
+    const lines = [];
+    const gearNames = { fishing: "Cần câu", work: "Dụng cụ làm việc", hunt: "Vũ khí săn" };
+
+    for (const [key, name] of Object.entries(gearNames)) {
+        const level = user.shop.gear[key];
+        if (level > 0) lines.push(`🧰 ${name}: cấp ${level}/5`);
+    }
+
+    for (const item of SHOP_CONSUMABLES) {
+        const count = user.shop.items[item.id] || 0;
+        if (count > 0) lines.push(`${item.name} ×${count}`);
+    }
+    if (user.resetTickets > 0) lines.push(`🎫 Vé Daily cũ ×${user.resetTickets}`);
+    if (user.canSetTitle) lines.push("🏷️ Đã mở khóa quyền đặt danh hiệu");
+    if (user.canSetColor) lines.push("🎨 Đã mở khóa quyền đổi màu tên");
+
+    const badges = user.shop.badges.map(id => SHOP_COSMETICS.find(item => item.id === id)?.name).filter(Boolean);
+    const themes = user.shop.themes.map(id => SHOP_COSMETICS.find(item => item.id === id)?.name).filter(Boolean);
+    if (badges.length) lines.push(`🏅 Huy hiệu: ${badges.join(", ")}`);
+    if (themes.length) lines.push(`🎨 Theme: ${themes.join(", ")}`);
+    if (user.shop.equipped.badge || user.shop.equipped.theme !== "default") {
+        lines.push(`Đang trang bị: ${getEquippedBadge(user)?.name || "không có huy hiệu"} · ${PROFILE_THEME_NAMES[user.shop.equipped.theme] || "Mặc định"}`);
+    }
+
+    const properties = SHOP_PROPERTIES
+        .filter(item => user.shop.properties[item.id] > 0)
+        .map(item => `${item.name} ×${user.shop.properties[item.id]} (thuê ${formatMoney(Math.round(item.price * SHOP_RENT_RATE))}/ngày mỗi món)`);
+    if (properties.length) lines.push(`🏠 Tài sản: ${properties.join(", ")}`);
+
+    const now = Date.now();
+    if (user.shop.boosts.expUntil > now) lines.push(`✨ Bùa x2 EXP còn ${Math.ceil((user.shop.boosts.expUntil - now) / 60000)} phút`);
+    if (user.shop.boosts.workUntil > now) lines.push(`💼 Bùa lương còn ${Math.ceil((user.shop.boosts.workUntil - now) / 60000)} phút`);
+    if (user.shop.debtShieldUntil > now) lines.push(`🛡️ Khiên nợ còn ${Math.ceil((user.shop.debtShieldUntil - now) / 60000)} phút`);
+
+    return lines.length
+        ? `🎒 TÚI ĐỒ\n\n${lines.join("\n")}\n\nDùng vật phẩm: /dung <mã>\nTrang trí: /mac <huyhieu|theme> <mã>`
+        : "🎒 Túi đồ đang trống. Gõ /shop để xem cửa hàng.";
+}
+
+function useShopItemCommand(user, args) {
+    ensureShopState(user);
+    const id = String(args[0] || "").toLowerCase();
+
+    if (id === "vevip") return useResetTicketCommand(user);
+
+    const item = SHOP_CONSUMABLES.find(entry => entry.id === id);
+    if (!item) return "❌ Không tìm thấy vật phẩm dùng được. Gõ /tuido để xem túi đồ.";
+
+    const count = user.shop.items[id] || 0;
+    if (count <= 0) return `❌ Bạn không có ${item.name}.`;
+
+    const now = Date.now();
+    if (item.effect === "resetWork" || item.effect === "resetFishing" || item.effect === "resetHunt") {
+        const target = item.effect === "resetWork" ? user.work
+            : item.effect === "resetFishing" ? user.fishing
+                : user.hunt;
+        const cooldown = item.effect === "resetWork" ? CONFIG.WORK_COOLDOWN_MS
+            : item.effect === "resetFishing" ? CONFIG.FISHING_COOLDOWN_MS
+                : CONFIG.HUNT_COOLDOWN_MS;
+        if (!target.last || now - target.last >= cooldown) {
+            return "✅ Lệnh này hiện không có cooldown; vé chưa bị trừ.";
+        }
+        target.last = 0;
+    } else if (item.effect === "exp") {
+        user.shop.boosts.expUntil = Math.max(now, user.shop.boosts.expUntil) + 60 * 60 * 1000;
+    } else if (item.effect === "work") {
+        user.shop.boosts.workUntil = Math.max(now, user.shop.boosts.workUntil) + 60 * 60 * 1000;
+    } else if (item.effect === "debtShield") {
+        if (!user.debts.some(debt => debt && debt.amount > 0)) {
+            return "❌ Bạn không có khoản nợ đang hoạt động; khiên chưa bị trừ.";
+        }
+        if (user.shop.debtShieldUntil > now) {
+            return `🛡️ Khiên đang hoạt động thêm ${Math.ceil((user.shop.debtShieldUntil - now) / 60000)} phút; chưa trừ vật phẩm.`;
+        }
+        user.shop.debtShieldUntil = now + SHOP_DAY_MS;
+    }
+
+    user.shop.items[id]--;
+    addHistory(user, `Dùng ${item.name}`);
+    saveDB();
+    return `✅ Đã dùng ${item.name}. Còn lại ×${user.shop.items[id]}.`;
+}
+
+function equipCosmeticCommand(user, args) {
+    ensureShopState(user);
+    const kind = String(args[0] || "").toLowerCase();
+    const id = String(args[1] || "").toLowerCase();
+    if (!["huyhieu", "theme"].includes(kind)) {
+        return "❌ Dùng: /mac huyhieu <mã|bo> hoặc /mac theme <mã|macdinh>";
+    }
+
+    if (kind === "huyhieu" && (id === "bo" || id === "off")) {
+        user.shop.equipped.badge = "";
+        saveDB();
+        return "✅ Đã tháo huy hiệu.";
+    }
+    if (kind === "theme" && ["macdinh", "default"].includes(id)) {
+        user.shop.equipped.theme = "default";
+        saveDB();
+        return "✅ Đã chuyển về theme mặc định.";
+    }
+
+    const item = SHOP_COSMETICS.find(entry =>
+        entry.id === id &&
+        entry.kind === (kind === "huyhieu" ? "badge" : "theme")
+    );
+    if (!item) return "❌ Không tìm thấy huy hiệu/theme đó.";
+
+    const owned = kind === "huyhieu" ? user.shop.badges : user.shop.themes;
+    if (!owned.includes(id)) return `❌ Bạn chưa sở hữu ${item.name}; mua trong /shop trước.`;
+
+    if (kind === "huyhieu") user.shop.equipped.badge = id;
+    else user.shop.equipped.theme = id;
+    saveDB();
+    return `✅ Đã trang bị ${item.name}. Hiển thị bằng /profile the.`;
+}
+
+function rentCommand(user) {
+    ensureShopState(user);
+    const owned = SHOP_PROPERTIES
+        .filter(item => user.shop.properties[item.id] > 0);
+    if (!owned.length) return "❌ Bạn chưa sở hữu nhà/xe nào để nhận tiền thuê.";
+
+    const today = vietnamDateKey();
+    if (user.shop.rentClaimDate === today) return "✅ Bạn đã nhận tiền thuê hôm nay rồi.";
+
+    const total = Math.round(owned.reduce(
+        (sum, item) => sum + item.price * SHOP_RENT_RATE * user.shop.properties[item.id],
+        0
+    ));
+    if (total <= 0) return "❌ Chưa có tiền thuê để nhận.";
+
+    user.shop.rentClaimDate = today;
+    addCoins(user, total);
+    addHistory(user, `Nhận tiền thuê nhà/xe (+${formatMoney(total)})`);
+    saveDB();
+
+    return `🏠 Đã nhận tiền thuê hôm nay: ${formatMoney(total)}\n${getPropertySummary(user)}\n💰 Số dư: ${formatMoney(user.coins)}`;
 }
 
 function setTitleCommand(user, args) {
@@ -4618,11 +5068,17 @@ function setTitleCommand(user, args) {
 
 function useResetTicketCommand(user) {
 
-    if (user.resetTickets <= 0) {
+    ensureShopState(user);
+    const inventoryTickets = user.shop.items.vevip || 0;
+    if (user.resetTickets <= 0 && inventoryTickets <= 0) {
         return "❌ Bạn chưa có vé nào. Mua ở /shop mua vevip.";
     }
 
-    user.resetTickets--;
+    if (inventoryTickets > 0) {
+        user.shop.items.vevip--;
+    } else {
+        user.resetTickets--;
+    }
     user.daily.last = 0;
 
     saveDB();
@@ -4758,7 +5214,8 @@ function loanCommand(user, args) {
         amount: totalOwed,
         dueAt: newDueAt,
         termDays,
-        overdue: false
+        overdue: false,
+        extensionUsed: false
     });
 
     user.coins += Math.round(amount);
@@ -4922,7 +5379,7 @@ function questCommand(user, args) {
         return (
             `🎉 HOÀN THÀNH NHIỆM VỤ!\n\n` +
             `💰 +${formatMoney(QUEST_REWARD)}\n` +
-            `⭐ +60 EXP`
+            `⭐ +${Math.round(60 * expMultiplier(user))} EXP`
         );
     }
 
@@ -7555,6 +8012,7 @@ async function handleCommand(
             // ==============================
 
             case "balance":
+            case "money":
 
                 return api.sendMessage(
                     balance(user),
@@ -7833,6 +8291,30 @@ async function handleCommand(
 
                 return api.sendMessage(
                     shopCommand(user, args),
+                    event.threadID
+                );
+
+            case "tuido":
+                return api.sendMessage(
+                    inventoryCommand(user),
+                    event.threadID
+                );
+
+            case "dung":
+                return api.sendMessage(
+                    useShopItemCommand(user, args),
+                    event.threadID
+                );
+
+            case "mac":
+                return api.sendMessage(
+                    equipCosmeticCommand(user, args),
+                    event.threadID
+                );
+
+            case "thue":
+                return api.sendMessage(
+                    rentCommand(user),
                     event.threadID
                 );
 
@@ -8772,4 +9254,4 @@ fca.login(
 
     }
 );
-// update tienkj 1.4.2-beta1 - 2026-12-13
+// update tienkj 1.4.3 - 2026-12-13

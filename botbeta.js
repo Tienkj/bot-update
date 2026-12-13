@@ -7,6 +7,8 @@ const { exec } = require("child_process");
 const xiaomiOta = require("./xiaomi_ota");
 const autoUpdate = require("./auto_update");
 
+const APP_VERSION = "1.5.0";
+
 // MỚI: dùng để vẽ ảnh profile / leaderboard dạng card.
 // Cần cài thêm: npm install canvas
 // Nếu chưa cài, bot vẫn chạy bình thường — chỉ riêng các lệnh
@@ -71,6 +73,7 @@ const CONFIG = {
 
     // FIX: /lucky giờ có phí vé, không còn free farm tiền vô hạn nữa
     LUCKY_COST: 10000,
+    LUCKY_BOX_COST: 50000,
 
     // FIX: /work giờ có thời gian nghỉ giữa 2 lần, tránh spam farm tiền vô hạn
     WORK_COOLDOWN_MS: 30 * 60 * 1000,
@@ -309,6 +312,8 @@ function getUser(id, name) {
                 streak: 0
             },
 
+            luckyBoxDate: "",
+
             work: {
                 last: 0
             },
@@ -400,6 +405,7 @@ function getUser(id, name) {
     }
     if (u.lastDebtSeizeAt === undefined) u.lastDebtSeizeAt = null;
     if (u.lastThreadID === undefined) u.lastThreadID = null;
+    if (typeof u.luckyBoxDate !== "string") u.luckyBoxDate = "";
     delete u.debt;
     if (!Array.isArray(u.notes)) u.notes = [];
     if (!Array.isArray(u.history)) u.history = [];
@@ -2130,6 +2136,7 @@ const HELP_SECTIONS = {
 /ping → Kiểm tra bot
 /idnhom → Xem ID nhóm này
 /uptime → Thời gian hoạt động
+/version → Xem phiên bản bot
 /time → Giờ hiện tại
 /cal 2+3*5 → Máy tính
 /random [min] [max] → Random số
@@ -2165,6 +2172,7 @@ Bot trả lời bằng Gemini khi:
 
 /work → Đi làm
 /daily → Thưởng hằng ngày
+/luckybox → Mua Lucky Box 50.000 tiền ảo, tối đa 1 hộp/ngày
 /balance → Xem tiền
 /money → Bí danh của /balance
 /profile → Hồ sơ (/profile the = ảnh)
@@ -2175,6 +2183,8 @@ Bot trả lời bằng Gemini khi:
 /doiten <tên> → Đổi tên hiển thị
 /nhiemvu → Nhiệm vụ ngày (/nhiemvu claim)
 /lichsu → Lịch sử giao dịch
+
+Lucky Box chỉ dùng tiền ảo; thưởng ngẫu nhiên: 0 (20%), 25k (35%), 50k (25%), 100k (15%), 250k (4%) hoặc 500k (1%).
 
 💡 Gõ tiền kiểu tắt: 15tr = 15.000.000, 20k = 20.000
 `,
@@ -3437,6 +3447,59 @@ function lucky(user) {
 }
 
 // ============================================================
+// LUCKY BOX — mua bằng tiền ảo, giới hạn một hộp mỗi ngày Việt Nam
+// ============================================================
+
+const LUCKY_BOX_REWARDS = [
+    { coins: 0, weight: 20 },
+    { coins: 25000, weight: 35 },
+    { coins: 50000, weight: 25 },
+    { coins: 100000, weight: 15 },
+    { coins: 250000, weight: 4 },
+    { coins: 500000, weight: 1 }
+];
+
+function buyLuckyBox(user) {
+    const today = vietnamDateKey();
+    const cost = CONFIG.LUCKY_BOX_COST;
+
+    if (user.luckyBoxDate === today) {
+        return `🎁 Hôm nay bạn đã mua Lucky Box rồi. Hộp tiếp theo mở sau 00:00 ngày mai (giờ Việt Nam).`;
+    }
+
+    if (user.coins < cost) {
+        return `💸 Lucky Box giá ${formatMoney(cost)} tiền ảo. Bạn đang có ${formatMoney(user.coins)}.`;
+    }
+
+    const totalWeight = LUCKY_BOX_REWARDS.reduce((sum, reward) => sum + reward.weight, 0);
+    let roll = rand(1, totalWeight);
+    let reward = LUCKY_BOX_REWARDS[0];
+    for (const entry of LUCKY_BOX_REWARDS) {
+        roll -= entry.weight;
+        if (roll <= 0) {
+            reward = entry;
+            break;
+        }
+    }
+
+    user.luckyBoxDate = today;
+    addCoins(user, -cost);
+    addCoins(user, reward.coins);
+    const net = reward.coins - cost;
+    addHistory(user, `Mua Lucky Box (-${formatMoney(cost)}, thưởng ${formatMoney(reward.coins)})`);
+    saveDB();
+
+    return (
+        `🎁 LUCKY BOX (${today})\n\n` +
+        `💸 Giá: ${formatMoney(cost)} tiền ảo\n` +
+        `🎉 Thưởng: ${formatMoney(reward.coins)}\n` +
+        `💰 ${formatMoneySigned(net)}\n` +
+        `💵 Số dư: ${formatMoney(user.coins)}\n\n` +
+        `Bạn đã dùng lượt hôm nay; lượt mới lúc 00:00 giờ Việt Nam.`
+    );
+}
+
+// ============================================================
 // VÒNG QUAY MAY MẮN (MỚI) - game may rủi có cược, nhiều mức thưởng
 // ============================================================
 
@@ -4624,7 +4687,7 @@ function adminMoneyCommand(event, user, args, action) {
 // Các lệnh bị chặn khi user đang bị /cam
 const RESTRICTED_WHEN_BANNED = new Set([
     "dice", "coin", "rps", "taixiu", "baucua", "number", "quiz",
-    "doanchu", "mathgame", "higher", "lucky", "slots", "fishing",
+    "doanchu", "mathgame", "higher", "lucky", "luckybox", "hopmayman", "box", "slots", "fishing",
     "hunt", "work", "daily", "give", "bank", "shop", "vay", "tra",
     "xidach", "duangua", "duaxe", "xoso", "caro", "danh", "oaq",
     "nhiemvu", "tra", "danhhieu", "vevip", "mauten", "tuido", "dung",
@@ -7414,6 +7477,10 @@ async function handleCommand(
                     event.threadID
                 );
 
+            case "version":
+            case "phienban":
+                return api.sendMessage(`🤖 Bot version ${APP_VERSION}`, event.threadID);
+
             case "game":
             case "games":
             case "danhsachgame":
@@ -7798,6 +7865,24 @@ async function handleCommand(
                 user.quest.gamesPlayed++;
                 trackWeekly(user, user.coins - coinsBefore);
                 saveDB();
+
+                return api.sendMessage(msg, event.threadID);
+            }
+
+            case "luckybox":
+            case "hopmayman":
+            case "box": {
+                const coinsBefore = user.coins;
+                const today = vietnamDateKey();
+                const previousPurchaseDate = user.luckyBoxDate;
+                const msg = buyLuckyBox(user);
+
+                if (previousPurchaseDate !== today && user.luckyBoxDate === today) {
+                    ensureQuest(user);
+                    user.quest.gamesPlayed++;
+                    trackWeekly(user, user.coins - coinsBefore);
+                    saveDB();
+                }
 
                 return api.sendMessage(msg, event.threadID);
             }
@@ -9007,7 +9092,8 @@ function aiEconomyTick() {
 // AUTO WEATHER
 // ============================================================
 
-let lastWeatherDate = "";
+let lastWeatherDate = typeof db.weatherSentDate === "string" ? db.weatherSentDate : "";
+let lastWeatherAttemptAt = 0;
 
 async function autoWeather(api) {
 
@@ -9053,12 +9139,12 @@ async function autoWeather(api) {
         );
 
     if (
-        vietnamHour === CONFIG.WEATHER_HOUR &&
-        minute === CONFIG.WEATHER_MINUTE &&
-        lastWeatherDate !== date
+        (vietnamHour > CONFIG.WEATHER_HOUR ||
+            (vietnamHour === CONFIG.WEATHER_HOUR && minute >= CONFIG.WEATHER_MINUTE)) &&
+        lastWeatherDate !== date &&
+        Date.now() - lastWeatherAttemptAt >= 5 * 60 * 1000
     ) {
-
-        lastWeatherDate = date;
+        lastWeatherAttemptAt = Date.now();
 
         try {
 
@@ -9073,10 +9159,14 @@ async function autoWeather(api) {
                 CONFIG.DEFAULT_THREAD_ID
             );
 
+            lastWeatherDate = date;
+            db.weatherSentDate = date;
+            saveDB();
+
         } catch (e) {
 
             console.log(
-                "Weather error:",
+                "Weather send failed; will retry:",
                 e.message
             );
         }
@@ -9118,6 +9208,7 @@ const appstate =
 console.log("================================");
 console.log("🤖 MESSENGER TOOL + GAME BOT");
 console.log("================================");
+console.log("Version:", APP_VERSION);
 console.log("Node:", process.version);
 console.log("Starting...");
 console.log("");

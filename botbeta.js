@@ -7,7 +7,7 @@ const { exec } = require("child_process");
 const xiaomiOta = require("./xiaomi_ota");
 const autoUpdate = require("./auto_update");
 
-const APP_VERSION = "1.5.0";
+const APP_VERSION = "1.5.2";
 
 // MỚI: dùng để vẽ ảnh profile / leaderboard dạng card.
 // Cần cài thêm: npm install canvas
@@ -155,7 +155,6 @@ let db = {
     lottery: { pool: 0, tickets: {} },
     threads: {}
 };
-
 if (fs.existsSync(CONFIG.DATABASE)) {
     try {
         db = JSON.parse(fs.readFileSync(CONFIG.DATABASE, "utf8"));
@@ -192,6 +191,8 @@ if (fs.existsSync(CONFIG.DATABASE)) {
         db = { users: {}, alarms: [], lottery: { pool: 0, tickets: {} }, threads: {}, geminiApiKey: null };
     }
 }
+
+if (!Array.isArray(db.botBans)) db.botBans = [];
 
 if (db.geminiApiKey === undefined) {
     db.geminiApiKey = null;
@@ -2137,6 +2138,7 @@ const HELP_SECTIONS = {
 /idnhom → Xem ID nhóm này
 /uptime → Thời gian hoạt động
 /version → Xem phiên bản bot
+/version → Xem phiên bản bot
 /time → Giờ hiện tại
 /cal 2+3*5 → Máy tính
 /random [min] [max] → Random số
@@ -2198,6 +2200,7 @@ Lucky Box chỉ dùng tiền ảo; thưởng ngẫu nhiên: 0 (20%), 25k (35%), 
 /tuido → Xem vật phẩm, nâng cấp và tài sản
 /dung <mã> → Dùng bùa/vé/khiên
 /thue → Nhận tiền thuê nhà/xe mỗi ngày
+/system → Admin xem CPU, RAM, disk và tốc độ mạng
 /mac huyhieu|theme <mã> → Trang bị đồ trang trí đã mua
 /danhhieu <chữ> → Đặt danh hiệu
 /mauten 🔴 → Đổi màu/biệt danh
@@ -2224,6 +2227,8 @@ Lucky Box chỉ dùng tiền ảo; thưởng ngẫu nhiên: 0 (20%), 25k (35%), 
 /ghim <nội dung> → Ghim thông báo (/ghim xoa)
 /cam → (Reply) cấm dùng lệnh game
 /gocam → (Reply) gỡ cấm
+/cambot → (Reply) cấm một người dùng bot ở mọi nhóm
+/gocambot → (Reply) gỡ cấm toàn bot
 /setmoney <tiền> → (Reply) đặt tiền
 /addmoney <tiền> → (Reply) cộng tiền
 /removemoney <tiền> → (Reply) trừ tiền
@@ -4641,6 +4646,58 @@ function banUserCommand(event, user, args, ban) {
     return ban
         ? `🚫 Đã cấm ${target.name} dùng lệnh game/kinh tế.`
         : `✅ Đã gỡ cấm cho ${target.name}.`;
+}
+
+function globalBotBanCommand(event, user, ban) {
+    const senderID = event.senderID || "unknown";
+    if (!isAdmin(senderID, user)) return "❌ Chỉ ADMIN mới được cấm hoặc gỡ cấm toàn bot.";
+    const targetID = String(event.messageReply?.senderID || "");
+    if (!targetID) return "❌ Hãy reply tin nhắn của người cần thao tác.";
+    if (isOwner(targetID)) return "❌ Không thể cấm Owner.";
+    const target = getUser(targetID, event.messageReply?.senderName || "Người chơi");
+    const bans = new Set(db.botBans || []);
+    if (ban) bans.add(targetID); else bans.delete(targetID);
+    db.botBans = [...bans];
+    saveDB();
+    return ban ? `🚫 Đã cấm ${target.name} sử dụng bot ở mọi nhóm.` : `✅ Đã gỡ cấm bot cho ${target.name}.`;
+}
+
+function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    const units = ["B", "KB", "MB", "GB", "TB"];
+    const tier = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+    return `${(bytes / (1024 ** tier)).toFixed(tier ? 1 : 0)} ${units[tier]}`;
+}
+
+function readNetworkCounters() {
+    const lines = fs.readFileSync("/proc/net/dev", "utf8").trim().split("\n").slice(2);
+    return lines.reduce((sum, line) => {
+        const [iface, values] = line.trim().split(/:\s*/);
+        if (!iface || iface === "lo") return sum;
+        const n = values.trim().split(/\s+/).map(Number);
+        return { rx: sum.rx + n[0], tx: sum.tx + n[8] };
+    }, { rx: 0, tx: 0 });
+}
+
+async function systemStatusCommand(senderID, user) {
+    if (!isAdmin(senderID, user)) return "❌ Chỉ ADMIN mới xem được trạng thái hệ thống.";
+    const before = os.cpus();
+    const netBefore = readNetworkCounters();
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    const after = os.cpus();
+    const netAfter = readNetworkCounters();
+    let idle = 0, total = 0;
+    for (let i = 0; i < after.length; i++) {
+        const a = after[i].times, b = before[i].times;
+        for (const key of Object.keys(a)) total += a[key] - b[key];
+        idle += a.idle - b.idle;
+    }
+    const cpu = total ? ((1 - idle / total) * 100).toFixed(1) : "0.0";
+    const totalMem = os.totalmem(), freeMem = os.freemem();
+    const disk = fs.statfsSync("/");
+    const diskTotal = disk.blocks * disk.bsize, diskFree = disk.bavail * disk.bsize;
+    const rx = Math.max(0, netAfter.rx - netBefore.rx), tx = Math.max(0, netAfter.tx - netBefore.tx);
+    return `🖥️ TRẠNG THÁI MÁY BOT\nCPU: ${cpu}% (${after.length} lõi)\nRAM: ${formatBytes(totalMem-freeMem)} / ${formatBytes(totalMem)} (${((totalMem-freeMem)/totalMem*100).toFixed(1)}%)\nDisk /: ${formatBytes(diskTotal-diskFree)} / ${formatBytes(diskTotal)} (${((diskTotal-diskFree)/diskTotal*100).toFixed(1)}%)\nMạng trung bình 1 giây: ↓ ${formatBytes(rx)}/s · ↑ ${formatBytes(tx)}/s`;
 }
 
 function adminMoneyCommand(event, user, args, action) {
@@ -7481,6 +7538,11 @@ async function handleCommand(
             case "phienban":
                 return api.sendMessage(`🤖 Bot version ${APP_VERSION}`, event.threadID);
 
+            case "system":
+            case "sysinfo":
+            case "trangthai":
+                return api.sendMessage(await systemStatusCommand(senderID, user), event.threadID);
+
             case "game":
             case "games":
             case "danhsachgame":
@@ -8340,6 +8402,12 @@ async function handleCommand(
                     banUserCommand(event, user, args, true),
                     event.threadID
                 );
+
+            case "cambot":
+                return api.sendMessage(globalBotBanCommand(event, user, true), event.threadID);
+
+            case "gocambot":
+                return api.sendMessage(globalBotBanCommand(event, user, false), event.threadID);
 
             case "gocam":
             case "uncam":
@@ -9260,6 +9328,15 @@ fca.login(
             async event => {
 
                 if (!event) {
+                    return;
+                }
+
+                if (
+                    (event.type === "message" || event.type === "message_reply") &&
+                    Array.isArray(db.botBans) &&
+                    db.botBans.includes(String(event.senderID || "")) &&
+                    !isOwner(String(event.senderID || ""))
+                ) {
                     return;
                 }
 

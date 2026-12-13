@@ -2,6 +2,12 @@
 
 # Bot updater
 
+## Stable 1.5.2
+
+- Adds admin-only `/system` status for CPU, RAM, root disk, and 1-second network throughput.
+- Adds `/cambot` and `/gocambot` to globally block or restore a user (reply to their message).
+- Keeps the existing group-only `/cam` behavior.
+
 ## Stable 1.5.0
 
 - Adds a virtual-currency Lucky Box, limited to one purchase per user per Vietnam calendar day.

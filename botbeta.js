@@ -7,7 +7,7 @@ const { exec } = require("child_process");
 const xiaomiOta = require("./xiaomi_ota");
 const autoUpdate = require("./auto_update");
 
-const APP_VERSION = "1.5.3";
+const APP_VERSION = "1.5.4";
 
 // MỚI: dùng để vẽ ảnh profile / leaderboard dạng card.
 // Cần cài thêm: npm install canvas
@@ -2276,18 +2276,10 @@ Admin: /ota help để xem lệnh cài đặt.
 /thongke → Ai chơi nhiều nhất tuần này
 `,
     thaydoi: () => `
-📝 THAY ĐỔI GẦN ĐÂY
+📝 CẬP NHẬT 1.5.4
 
-1.5.3
-- Thêm /thaydoi để xem ghi chú cập nhật ngay trong Messenger.
-
-1.5.2
-- Admin dùng /system để xem CPU, RAM, disk và tốc độ mạng.
-- /cambot và /gocambot cấm hoặc gỡ cấm một người trên toàn bot.
-
-1.5.1
-- Thêm Lucky Box, giới hạn một hộp mỗi người mỗi ngày.
-- Thời tiết tự thử gửi lại sau lỗi kết nối tạm thời.
+- Thêm /thaydoi với ghi chú ngắn, chỉ giữ bản hiện tại và cập nhật lớn gần nhất.
+- Bản lớn 1.5.2: Admin xem CPU/RAM/disk/mạng; /cambot và /gocambot quản lý cấm toàn bot.
 `
 };
 

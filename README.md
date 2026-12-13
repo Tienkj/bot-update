@@ -2,6 +2,13 @@
 
 # Bot updater
 
+## Stable 1.5.0
+
+- Thêm Lucky Box mua bằng tiền ảo, tối đa một hộp mỗi người mỗi ngày theo giờ Việt Nam.
+- Dự báo thời tiết tự thử gửi lại sau lỗi kết nối tạm thời và lưu ngày đã gửi để tránh gửi lặp sau khi bot khởi động lại.
+- Bổ sung lệnh `/version` để xem phiên bản bot.
+- Gõ `/help kinhte` để xem hướng dẫn Lucky Box.
+
 Repo nay chua ma bot va bo cap nhat co ky so Ed25519.
 
 ## File
@@ -28,19 +35,14 @@ Lenh tao:
 Sau khi sua code va cap nhat file trong thu muc repo:
 
 ```bash
-node update_tool.js build 1.4.3 "Mo ta thay doi" stable
-# Beta releases require a beta version suffix and read files from branch beta:
-node update_tool.js build 1.4.3-beta1 "Mo ta ban beta" beta
+node update_tool.js build 1.0.1 "Mo ta thay doi"
 ```
 
-Lenh chi cap nhat kenh duoc chon va giu nguyen kenh con lai. File stable duoc tai
-tu nhanh `main`, file beta tu nhanh `beta`. Hay push cac file nguon len dung nhanh
-truoc khi build, sau do push `manifest.json` len `main`. Manifest duoc ky bang khoa rieng.
-Sau do:
+Lenh tao `manifest.json` ky bang khoa rieng. Sau do:
 
 ```bash
-git add botbeta.js auto_update.js xiaomi_ota.js update_tool.js manifest.json
-git commit -m "Release 1.4.3"
+git add botbeta.js auto_update.js manifest.json
+git commit -m "Release 1.0.1"
 git push
 ```
 

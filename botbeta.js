@@ -7,7 +7,7 @@ const { exec } = require("child_process");
 const xiaomiOta = require("./xiaomi_ota");
 const autoUpdate = require("./auto_update");
 
-const APP_VERSION = "1.5.2";
+const APP_VERSION = "1.5.3";
 
 // MỚI: dùng để vẽ ảnh profile / leaderboard dạng card.
 // Cần cài thêm: npm install canvas
@@ -2274,6 +2274,20 @@ Admin: /ota help để xem lệnh cài đặt.
 /danhsach → Xem ghi chú
 /ty gia usd → Tỷ giá ngoại tệ
 /thongke → Ai chơi nhiều nhất tuần này
+`,
+    thaydoi: () => `
+📝 THAY ĐỔI GẦN ĐÂY
+
+1.5.3
+- Thêm /thaydoi để xem ghi chú cập nhật ngay trong Messenger.
+
+1.5.2
+- Admin dùng /system để xem CPU, RAM, disk và tốc độ mạng.
+- /cambot và /gocambot cấm hoặc gỡ cấm một người trên toàn bot.
+
+1.5.1
+- Thêm Lucky Box, giới hạn một hộp mỗi người mỗi ngày.
+- Thời tiết tự thử gửi lại sau lỗi kết nối tạm thời.
 `
 };
 
@@ -2287,7 +2301,8 @@ const HELP_ALIASES = {
     nhom: "nhom", group: "nhom", quanly: "nhom",
     admin: "admin",
     ota: "ota", xiaomi: "ota",
-    tienich: "tienich", ich: "tienich"
+    tienich: "tienich", ich: "tienich",
+    thaydoi: "thaydoi", changelog: "thaydoi"
 };
 
 function help(topic) {
@@ -2314,6 +2329,7 @@ Gõ /help <mục> để xem chi tiết:
 📢 /help admin → Admin tool + Gemini
 📱 /help ota → Xiaomi OTA
 🧰 /help tienich → Ghi chú, tỷ giá, thống kê
+📝 /help thaydoi → Lịch sử cập nhật gần đây
 
 🎮 /game → Danh sách game + cách chơi
 
@@ -7537,6 +7553,9 @@ async function handleCommand(
             case "version":
             case "phienban":
                 return api.sendMessage(`🤖 Bot version ${APP_VERSION}`, event.threadID);
+
+            case "thaydoi":
+                return api.sendMessage(help("thaydoi"), event.threadID);
 
             case "system":
             case "sysinfo":

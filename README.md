@@ -2,6 +2,12 @@
 
 # Bot updater
 
+## Stable 1.5.0
+
+- Adds a virtual-currency Lucky Box, limited to one purchase per user per Vietnam calendar day.
+- Retries the daily weather send after transient messaging connection errors and stores the sent date to avoid duplicate sends after restarts.
+- Adds `/version`; run `/help kinhte` for Lucky Box cost and odds.
+
 Repo nay chua ma bot va bo cap nhat co ky so Ed25519.
 
 ## File

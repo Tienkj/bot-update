@@ -2,6 +2,10 @@
 
 # Bot updater
 
+## Stable 1.5.4
+
+- Keeps `/thaydoi` concise: current release plus the latest major update.
+
 ## Stable 1.5.3
 
 - Adds `/thaydoi` and `/help thaydoi` with recent release notes.

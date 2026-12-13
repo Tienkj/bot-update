@@ -181,6 +181,9 @@ if (fs.existsSync(CONFIG.DATABASE)) {
         if (db.geminiApiKey === undefined) {
             db.geminiApiKey = null;
         }
+        if (typeof db.botDisabled !== "boolean") {
+            db.botDisabled = false;
+        }
     } catch (e) {
         console.log("Database lỗi, tạo database mới.");
         db = { users: {}, alarms: [], lottery: { pool: 0, tickets: {} }, threads: {}, geminiApiKey: null };
@@ -970,7 +973,7 @@ async function sendDebtNotifications(api, threadID, notifications) {
     }
 }
 
-// Scheduler nền: chạy định kỳ, kiểm tra TẤT CẢ user đang có nợ quá hạn,
+// Scheduler nền: chạy định kỳ, kiểm tra hạn của mọi khoản vay,
 // tự siết nợ mỗi ngày và thông báo về thread gần nhất user từng nhắn,
 // kể cả khi user không gõ lệnh gì trong ngày đó.
 async function checkDebtSeizures(api) {
@@ -980,7 +983,6 @@ async function checkDebtSeizures(api) {
         const u = db.users[id];
 
         if (!u || !Array.isArray(u.debts) || u.debts.length === 0) continue;
-        if (!u.debts.some(d => d.overdue && d.amount > 0)) continue;
 
         const notifications = refreshDebtStatus(u);
 
@@ -2147,6 +2149,8 @@ Bot trả lời bằng Gemini khi:
 /admin them → (Reply) gán admin
 /admin xoa → (Reply) gỡ admin
 /admin list → Danh sách admin
+/tatbot → Tắt bot
+/batbot → Bật lại bot
 `,
 
     admin: () => `
@@ -6865,6 +6869,13 @@ async function handleCommand(
     const senderID =
         event.senderID || "unknown";
 
+    if (
+        db.botDisabled &&
+        (!isOwner(senderID) || !["tatbot", "batbot"].includes(command))
+    ) {
+        return;
+    }
+
     const senderName =
         event.senderName ||
         "Player";
@@ -6904,6 +6915,35 @@ async function handleCommand(
             // ==============================
             // TOOL
             // ==============================
+
+            case "tatbot":
+            case "batbot": {
+                if (!isOwner(senderID)) {
+                    return api.sendMessage(
+                        "🚫 Chỉ chủ bot mới được bật hoặc tắt bot.",
+                        event.threadID
+                    );
+                }
+
+                const disabled = command === "tatbot";
+
+                if (db.botDisabled === disabled) {
+                    return api.sendMessage(
+                        disabled ? "⏸️ Bot đã được tắt." : "✅ Bot đang hoạt động.",
+                        event.threadID
+                    );
+                }
+
+                db.botDisabled = disabled;
+                saveDB();
+
+                return api.sendMessage(
+                    disabled
+                        ? "⏸️ Đã tắt bot. Bot sẽ bỏ qua tin nhắn cho đến khi bạn dùng /batbot."
+                        : "✅ Đã bật lại bot.",
+                    event.threadID
+                );
+            }
 
             case "update": {
                 const result = await autoUpdate.handleCommand(api, event, user, args);
@@ -8650,6 +8690,19 @@ fca.login(
                     return;
                 }
 
+                if (db.botDisabled) {
+                    const isMessage =
+                        event.type === "message" || event.type === "message_reply";
+                    const isOwnerControlCommand =
+                        isMessage &&
+                        isOwner(event.senderID || "unknown") &&
+                        /^\/(?:tatbot|batbot)(?:\s|$)/i.test(String(event.body || "").trim());
+
+                    if (!isOwnerControlCommand) {
+                        return;
+                    }
+                }
+
                 // FIX: /idnhom luôn được trả lời ở MỌI nhóm, kể cả nhóm
                 // chưa nằm trong ALLOWED_THREAD_IDS — nếu không thì sẽ bị
                 // kẹt vòng lặp (không lấy được ID nhóm mới để mà thêm vào).
@@ -8705,6 +8758,8 @@ fca.login(
         // Weather scheduler
         setInterval(
             () => {
+                if (db.botDisabled) return;
+
                 autoWeather(api);
                 checkAlarms(api);
                 checkDebtSeizures(api);
@@ -8717,4 +8772,4 @@ fca.login(
 
     }
 );
-// UPDATE vá lỗi 1:37 GMT+7 1.1.3 - 2026-12-13
+// update tienkj 1.4.2 - 2026-12-13

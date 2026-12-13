@@ -2,6 +2,10 @@
 
 # Bot updater
 
+## Stable 1.5.3
+
+- Adds `/thaydoi` and `/help thaydoi` with recent release notes.
+
 ## Stable 1.5.2
 
 - Adds admin-only `/system` status for CPU, RAM, root disk, and 1-second network throughput.

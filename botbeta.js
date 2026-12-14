@@ -7,7 +7,7 @@ const { exec } = require("child_process");
 const xiaomiOta = require("./xiaomi_ota");
 const autoUpdate = require("./auto_update");
 
-const APP_VERSION = "1.5.4";
+const APP_VERSION = "1.6.2";
 
 // MỚI: dùng để vẽ ảnh profile / leaderboard dạng card.
 // Cần cài thêm: npm install canvas
@@ -9668,4 +9668,4 @@ fca.login(
 
     }
 );
-// update 1.6.0 - 2026-12-13
+// update fix bug 1.6.2 - 2026-12-13

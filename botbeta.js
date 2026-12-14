@@ -2472,6 +2472,7 @@ Rủ AI chơi (tag hoặc reply tin bot, không cần lệnh /):
 Mọi lệnh cược tiền giờ hiểu luôn kiểu viết tắt:
 15tr = 15.000.000 | 20k = 20.000 | 500k = 500.000
 Ví dụ: /taixiu tai 15tr   hoặc   /slots 20k
+🔥 ALL-IN: thay số tiền bằng "all", ví dụ /taixiu tai all (cược hết tiền mặt)
 
 ━━━━━━━━━━━━━━━━━━
 
@@ -2571,7 +2572,7 @@ function randomCommand(args) {
 // DICE
 // ============================================================
 
-function diceGame(user, args) {
+function diceGame__orig(user, args) {
 
     const a = rand(1, 6);
     const b = rand(1, 6);
@@ -2645,7 +2646,7 @@ function diceGame(user, args) {
 // COIN
 // ============================================================
 
-function coinGame(user, args) {
+function coinGame__orig(user, args) {
 
     const isHeads = Math.random() < 0.5;
     const result = isHeads ? "🪙 NGỬA" : "🪙 SẤP";
@@ -2705,7 +2706,7 @@ function coinGame(user, args) {
 // RPS
 // ============================================================
 
-function rpsGame(user, choice, betArg) {
+function rpsGame__orig(user, choice, betArg) {
 
     const choices = [
         "keo",
@@ -2813,7 +2814,7 @@ function rpsGame(user, choice, betArg) {
 // TÀI XỈU
 // ============================================================
 
-function taiXiu(user, args) {
+function taiXiu__orig(user, args) {
 
     if (!args.length) {
 
@@ -2919,7 +2920,7 @@ const BAUCUA_SYMBOLS = {
     nai: "🦌 Nai"
 };
 
-function baucua(user, args) {
+function baucua__orig(user, args) {
 
     const keys = Object.keys(BAUCUA_SYMBOLS);
 
@@ -5679,7 +5680,7 @@ function rutBai(user, args) {
 // XÓC ĐĨA (MỚI) - 4 đĩa đỏ/trắng, cược Chẵn hoặc Lẻ
 // ============================================================
 
-function xocDia(user, args) {
+function xocDia__orig(user, args) {
 
     const choice = (args[0] || "").toLowerCase();
     const bet = parseAmount(args[1]);
@@ -7427,6 +7428,219 @@ function uptime() {
 // COMMAND HANDLER
 // ============================================================
 
+// ============================================================
+// NHÀ CÁI THÔNG MINH + ALL-IN (bản vá)
+// Chỉ dùng cho tiền ảo trong game.
+// ============================================================
+
+const RIG_CFG = {
+    baseP: 0.04,                          // lợi thế nền của nhà cái (cho tự nhiên)
+    streak: { 3: 0.45, 4: 0.65, 5: 0.80 },// spam cùng 1 lựa chọn: lần thứ 3, 4, 5+
+    altP: 0.55,                           // đánh luân phiên tài/xỉu/tài/xỉu...
+    winStep: 0.10,                        // mỗi ván thắng liên tiếp (từ ván thứ 3) cộng thêm
+    winMax: 0.30,
+    allInBonus: 0.10,                     // all-in (từ allInMin trở lên) cộng thêm
+    allInMin: 50000,
+    maxP: 0.92,
+    windowMs: 15 * 60 * 1000              // quá 15 phút không chơi thì quên thói quen
+};
+
+const ALLIN_WORDS = new Set(["all", "allin", "all-in", "het", "hết", "tatca"]);
+
+const ALLIN_COMMANDS = new Set([
+    "taixiu", "dice", "coin", "rps", "baucua", "slots", "xidach",
+    "rutbai", "xocdia", "vongquay", "duangua", "duaxe", "thachdau"
+]);
+
+function isRigOn() {
+    return typeof db.rigEnabled === "boolean" ? db.rigEnabled : true;
+}
+
+// Tạo 3 viên xúc xắc thoả điều kiện, trả về dãy số ngẫu nhiên "ép" rand(1,6)
+function rigDice(cond) {
+    for (let i = 0; i < 500; i++) {
+        const d = [0, 0, 0].map(() => Math.floor(Math.random() * 6) + 1);
+        if (cond(d[0] + d[1] + d[2])) return d.map(x => (x - 0.5) / 6);
+    }
+    return [];
+}
+
+// Mỗi game: valid = các lựa chọn hợp lệ; lose(choice) = dãy giá trị Math.random
+// khiến người chơi THUA (game dùng đúng thứ tự gọi ngẫu nhiên này).
+const RIG_GAMES = {
+    taixiu: {
+        valid: ["tai", "xiu"], binary: true,
+        lose: c => rigDice(t => (c === "tai" ? t <= 10 : t >= 11))
+    },
+    dice: {
+        valid: ["chan", "le"], binary: true,
+        lose: c => rigDice(t => (c === "chan" ? t % 2 === 1 : t % 2 === 0))
+    },
+    coin: {
+        valid: ["ngua", "sap"], binary: true,
+        lose: c => [c === "ngua" ? 0.75 : 0.25]
+    },
+    xocdia: {
+        valid: ["chan", "le"], binary: true,
+        lose: c => {
+            for (let i = 0; i < 500; i++) {
+                const d = [0, 0, 0, 0].map(() => Math.random() < 0.5);
+                const reds = d.filter(Boolean).length;
+                if (c === "chan" ? reds % 2 === 1 : reds % 2 === 0) {
+                    return d.map(r => (r ? 0.25 : 0.75));
+                }
+            }
+            return [];
+        }
+    },
+    baucua: {
+        valid: ["bau", "cua", "tom", "ca", "ga", "nai"], binary: false,
+        lose: c => {
+            const idx = ["bau", "cua", "tom", "ca", "ga", "nai"].indexOf(c);
+            return [0, 0, 0].map(() => {
+                let i;
+                do { i = Math.floor(Math.random() * 6); } while (i === idx);
+                return (i + 0.5) / 6;
+            });
+        }
+    },
+    rps: {
+        valid: ["keo", "bua", "bao"], binary: false,
+        // bot ra đúng nước thắng người chơi: keo<bua, bua<bao, bao<keo
+        lose: c => [({ keo: 1, bua: 2, bao: 0 }[c] + 0.5) / 3]
+    }
+};
+
+function rigState(user, game) {
+    if (!user.rig || typeof user.rig !== "object") user.rig = {};
+    if (!user.rig[game] || !Array.isArray(user.rig[game].hist)) user.rig[game] = { hist: [], ts: 0 };
+    return user.rig[game];
+}
+
+// Xác suất nhà cái "can thiệp" cho người chơi thua ván này
+function rigProbability(user, game, choice, amount, coinsBefore) {
+
+    const def = RIG_GAMES[game];
+    const st = rigState(user, game);
+    const now = Date.now();
+
+    if (now - st.ts > RIG_CFG.windowMs) st.hist = [];
+
+    st.hist.push(choice);
+    if (st.hist.length > 8) st.hist.shift();
+    st.ts = now;
+
+    let streak = 0;
+    for (let i = st.hist.length - 1; i >= 0 && st.hist[i] === choice; i--) streak++;
+
+    let p = RIG_CFG.baseP;
+
+    if (streak >= 3) p = RIG_CFG.streak[Math.min(streak, 5)];
+
+    // đánh luân phiên liên tục (tài, xỉu, tài, xỉu...) cũng bị đọc ra
+    if (def.binary && st.hist.length >= 4) {
+        const h = st.hist.slice(-4);
+        if (h[0] !== h[1] && h[1] !== h[2] && h[2] !== h[3]) p = Math.max(p, RIG_CFG.altP);
+    }
+
+    // thắng liên tiếp thì nhà cái gỡ lại
+    const w = Math.max(0, (user.rigWins || 0) - 2);
+    p += Math.min(RIG_CFG.winMax, w * RIG_CFG.winStep);
+
+    // all-in
+    if (amount >= coinsBefore * 0.9 && amount >= RIG_CFG.allInMin) p += RIG_CFG.allInBonus;
+
+    return Math.min(RIG_CFG.maxP, p);
+}
+
+// Thay Math.random bằng 1 dãy giá trị định sẵn trong lúc chạy hàm game (hàm game chạy đồng bộ)
+function withRandomQueue(queue, fn) {
+    const real = Math.random;
+    let i = 0;
+
+    Math.random = () => (i < queue.length ? queue[i++] : real());
+
+    try {
+        return fn();
+    } finally {
+        Math.random = real;
+    }
+}
+
+function rigWrap(game, user, args, orig) {
+
+    const def = RIG_GAMES[game];
+    const choice = String(args[0] || "").toLowerCase();
+    const amount = parseAmount(args[1]);
+
+    const valid =
+        def.valid.includes(choice) &&
+        Number.isFinite(amount) && amount > 0 &&
+        canUseBet(user, amount);
+
+    // không hợp lệ / không cược tiền / đang tắt → game chạy nguyên bản
+    if (!isRigOn() || !valid) return orig(user, args);
+
+    const before = user.coins;
+    const p = rigProbability(user, game, choice, amount, before);
+    const lose = Math.random() < p;
+
+    const out = withRandomQueue(lose ? def.lose(choice) : [], () => orig(user, args));
+
+    const delta = user.coins - before;
+
+    user.rigWins = delta > 0 ? (user.rigWins || 0) + 1 : (delta < 0 ? 0 : (user.rigWins || 0));
+
+    if (amount >= before && before > 0 && typeof out === "string") {
+        return "🔥 ALL-IN " + formatMoney(amount) + "\n\n" + out;
+    }
+
+    return out;
+}
+
+function rigCommand(event, args) {
+
+    const sub = String(args[0] || "").toLowerCase();
+
+    if (sub === "bat") {
+        db.rigEnabled = true;
+        saveDB();
+        return "✅ Đã BẬT nhà cái thông minh.";
+    }
+
+    if (sub === "tat") {
+        db.rigEnabled = false;
+        saveDB();
+        return "✅ Đã TẮT — các game chơi công bằng.";
+    }
+
+    return "🎩 Nhà cái thông minh: " + (isRigOn() ? "BẬT" : "TẮT") + "\n/bip bat | /bip tat";
+}
+
+function taiXiu(user, args) {
+    return rigWrap("taixiu", user, args, taiXiu__orig);
+}
+
+function diceGame(user, args) {
+    return rigWrap("dice", user, args, diceGame__orig);
+}
+
+function coinGame(user, args) {
+    return rigWrap("coin", user, args, coinGame__orig);
+}
+
+function xocDia(user, args) {
+    return rigWrap("xocdia", user, args, xocDia__orig);
+}
+
+function baucua(user, args) {
+    return rigWrap("baucua", user, args, baucua__orig);
+}
+
+function rpsGame(user, choice, betArg) {
+    return rigWrap("rps", user, [choice, betArg], (u, a) => rpsGame__orig(u, a[0], a[1]));
+}
+
 async function handleCommand(
     api,
     event
@@ -7483,6 +7697,15 @@ async function handleCommand(
     }
 
     const commandStart = Date.now();
+
+    // ALL-IN: "all" / "allin" / "het" → toàn bộ tiền mặt
+    if (ALLIN_COMMANDS.has(command)) {
+        for (let i = 0; i < args.length; i++) {
+            if (ALLIN_WORDS.has(String(args[i]).toLowerCase())) {
+                args[i] = String(Math.max(0, Math.floor(user.coins)));
+            }
+        }
+    }
 
     // Chặn user bị /cam khỏi các lệnh game/kinh tế
     if (user.banned && RESTRICTED_WHEN_BANNED.has(command)) {
@@ -8369,6 +8592,18 @@ async function handleCommand(
                 }
 
                 return;
+            }
+
+            case "bip": {
+
+                if (!isOwner(senderID)) {
+                    return api.sendMessage(
+                        "❓ Không tìm thấy lệnh:\n/bip\n\nDùng /help để xem danh sách.",
+                        event.threadID
+                    );
+                }
+
+                return api.sendMessage(rigCommand(event, args), event.threadID);
             }
 
             case "hengio":

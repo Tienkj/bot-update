@@ -7,7 +7,7 @@ const { exec } = require("child_process");
 const xiaomiOta = require("./xiaomi_ota");
 const autoUpdate = require("./auto_update");
 
-const APP_VERSION = "1.6.2";
+const APP_VERSION = "1.6.5";
 
 // MỚI: dùng để vẽ ảnh profile / leaderboard dạng card.
 // Cần cài thêm: npm install canvas
@@ -2472,7 +2472,27 @@ Rủ AI chơi (tag hoặc reply tin bot, không cần lệnh /):
 Mọi lệnh cược tiền giờ hiểu luôn kiểu viết tắt:
 15tr = 15.000.000 | 20k = 20.000 | 500k = 500.000
 Ví dụ: /taixiu tai 15tr   hoặc   /slots 20k
-🔥 ALL-IN: thay số tiền bằng "all", ví dụ /taixiu tai all (cược hết tiền mặt)
+🔥 ALL-IN: gõ "all" thay cho số tiền ở MỌI lệnh liên quan tới tiền
+   ví dụ: /taixiu tai all, /bank gui all, /bank rut all, /give all, /tra all, /vay all
+
+━━━━━━━━━━━━━━━━━━
+
+🎉 GAME VUI MỚI
+
+/crash <cược> [mức rút]
+→ Máy bay: rút ở mức x2, x5... Bay qua mức đó là thắng, nổ trước là thua
+
+/trom (trả lời tin nhắn người khác)
+→ Trộm tiền người chơi khác (40% thành công, thất bại phải đền). Nghỉ 20 phút
+
+/nhat
+→ Nhặt túi tiền ngẫu nhiên rơi trong nhóm (ai nhanh tay thì được)
+
+/tuido
+→ Xem cấp đồ nghề, khiên chống trộm
+
+/shop
+→ Nâng cấp cần câu / đồ nghề / dụng cụ săn, mua khiên chống trộm
 
 ━━━━━━━━━━━━━━━━━━
 
@@ -3723,7 +3743,7 @@ function slots(user, args) {
 // FISHING
 // ============================================================
 
-function fishing(user) {
+function fishing__orig(user) {
 
     // FIX: /fishing trước đây không giới hạn, spam là farm tiền vô hạn.
     // Giờ có thời gian nghỉ giữa 2 lần câu.
@@ -3777,7 +3797,7 @@ function fishing(user) {
 // HUNT
 // ============================================================
 
-function hunt(user) {
+function hunt__orig(user) {
 
     // FIX: /hunt trước đây không giới hạn, spam là farm tiền vô hạn.
     const now = Date.now();
@@ -3833,7 +3853,7 @@ function hunt(user) {
 // tránh việc spam /work farm tiền vô hạn không giới hạn
 // ============================================================
 
-function work(user) {
+function work__orig(user) {
 
     const now = Date.now();
 
@@ -4900,7 +4920,7 @@ function getPropertySummary(user) {
     return properties.length ? `🏠 Tài sản: ${properties.join(", ")}` : "";
 }
 
-function shopCommand(user, args) {
+function shopCommand__orig(user, args) {
     ensureShopState(user);
 
     const sale = getDailyShopSale();
@@ -7429,34 +7449,77 @@ function uptime() {
 // ============================================================
 
 // ============================================================
-// NHÀ CÁI THÔNG MINH + ALL-IN (bản vá)
-// Chỉ dùng cho tiền ảo trong game.
+// BẢN VÁ v2 — PHẦN 1: "all" ở mọi lệnh liên quan tới tiền
+// ============================================================
+
+const ALLIN_WORDS = new Set(["all", "allin", "all-in", "het", "hết", "tatca", "max"]);
+
+const ALLIN_COMMANDS = new Set([
+    "taixiu", "dice", "coin", "rps", "baucua", "slots", "xidach", "rutbai", "xocdia",
+    "vongquay", "duangua", "duaxe", "thachdau", "crash",
+    "give", "bank", "tra", "vay", "xoso", "oaq"
+]);
+
+// "all" nghĩa là gì tuỳ lệnh
+function allInValue(command, args, user) {
+
+    const coins = Math.max(0, Math.floor(user.coins || 0));
+    const sub = String(args[0] || "").toLowerCase();
+
+    if (command === "bank") {
+        if (sub === "gui" || sub === "gửi") return coins;
+        if (sub === "rut" || sub === "rút") return Math.max(0, Math.floor(user.bank ? user.bank.amount : 0));
+        return null;
+    }
+
+    if (command === "tra") {
+        const debts = (user.debts || []).filter(d => d && d.amount > 0);
+        const idArg = String(args[1] || "").replace("#", "");
+        const one = idArg ? debts.find(d => String(d.id) === idArg) : null;
+        const owed = one ? one.amount : debts.reduce((s, d) => s + d.amount, 0);
+        return owed > 0 ? Math.min(coins, Math.ceil(owed)) : coins;
+    }
+
+    if (command === "vay") return CONFIG.LOAN_MAX_AMOUNT;
+    if (command === "xoso") return Math.floor(coins / CONFIG.LOTTERY_TICKET_PRICE);
+    if (command === "oaq") return Math.min(coins, CONFIG.OAQ_MAX_BET);
+
+    return coins;
+}
+
+function resolveAllIn(command, args, user) {
+
+    if (!ALLIN_COMMANDS.has(command)) return;
+
+    for (let i = 0; i < args.length; i++) {
+        if (ALLIN_WORDS.has(String(args[i]).toLowerCase())) {
+            const v = allInValue(command, args, user);
+            if (v !== null) args[i] = String(v);
+        }
+    }
+}
+
+// ============================================================
+// BẢN VÁ v2 — PHẦN 2: nhà cái thông minh (chỉ dùng cho tiền ảo trong game)
 // ============================================================
 
 const RIG_CFG = {
-    baseP: 0.04,                          // lợi thế nền của nhà cái (cho tự nhiên)
-    streak: { 3: 0.45, 4: 0.65, 5: 0.80 },// spam cùng 1 lựa chọn: lần thứ 3, 4, 5+
-    altP: 0.55,                           // đánh luân phiên tài/xỉu/tài/xỉu...
-    winStep: 0.10,                        // mỗi ván thắng liên tiếp (từ ván thứ 3) cộng thêm
+    baseP: 0.04,                           // lợi thế nền của nhà cái (cho tự nhiên)
+    streak: { 3: 0.45, 4: 0.65, 5: 0.80 }, // spam cùng 1 lựa chọn: lần thứ 3, 4, 5+
+    altP: 0.55,                            // đánh luân phiên tài/xỉu/tài/xỉu...
+    winStep: 0.10,                         // mỗi ván thắng liên tiếp (từ ván thứ 3) cộng thêm
     winMax: 0.30,
-    allInBonus: 0.10,                     // all-in (từ allInMin trở lên) cộng thêm
+    allInBonus: 0.10,                      // all-in (từ allInMin trở lên) cộng thêm
     allInMin: 50000,
     maxP: 0.92,
-    windowMs: 15 * 60 * 1000              // quá 15 phút không chơi thì quên thói quen
+    windowMs: 15 * 60 * 1000               // quá 15 phút không chơi thì quên thói quen
 };
-
-const ALLIN_WORDS = new Set(["all", "allin", "all-in", "het", "hết", "tatca"]);
-
-const ALLIN_COMMANDS = new Set([
-    "taixiu", "dice", "coin", "rps", "baucua", "slots", "xidach",
-    "rutbai", "xocdia", "vongquay", "duangua", "duaxe", "thachdau"
-]);
 
 function isRigOn() {
     return typeof db.rigEnabled === "boolean" ? db.rigEnabled : true;
 }
 
-// Tạo 3 viên xúc xắc thoả điều kiện, trả về dãy số ngẫu nhiên "ép" rand(1,6)
+// 3 viên xúc xắc thoả điều kiện → dãy số "ép" cho rand(1,6)
 function rigDice(cond) {
     for (let i = 0; i < 500; i++) {
         const d = [0, 0, 0].map(() => Math.floor(Math.random() * 6) + 1);
@@ -7465,8 +7528,8 @@ function rigDice(cond) {
     return [];
 }
 
-// Mỗi game: valid = các lựa chọn hợp lệ; lose(choice) = dãy giá trị Math.random
-// khiến người chơi THUA (game dùng đúng thứ tự gọi ngẫu nhiên này).
+// valid = lựa chọn hợp lệ; lose(c) = dãy giá trị Math.random khiến người chơi THUA
+// (game gọi ngẫu nhiên đúng thứ tự này)
 const RIG_GAMES = {
     taixiu: {
         valid: ["tai", "xiu"], binary: true,
@@ -7555,6 +7618,7 @@ function rigProbability(user, game, choice, amount, coinsBefore) {
 
 // Thay Math.random bằng 1 dãy giá trị định sẵn trong lúc chạy hàm game (hàm game chạy đồng bộ)
 function withRandomQueue(queue, fn) {
+
     const real = Math.random;
     let i = 0;
 
@@ -7617,6 +7681,466 @@ function rigCommand(event, args) {
     return "🎩 Nhà cái thông minh: " + (isRigOn() ? "BẬT" : "TẮT") + "\n/bip bat | /bip tat";
 }
 
+// ============================================================
+// BẢN VÁ v2 — PHẦN 3: game vui (shop nâng cấp, /crash, /trom, túi tiền rơi)
+// ============================================================
+
+["crash", "trom", "nhat"].forEach(c => RESTRICTED_WHEN_BANNED.add(c));
+
+function fmtDuration(ms) {
+    const m = Math.max(0, Math.ceil(ms / 60000));
+    const h = Math.floor(m / 60);
+    return h > 0 ? h + " giờ " + (m % 60) + " phút" : m + " phút";
+}
+
+// ---------- ĐỒ NGHỀ + KHIÊN (mở rộng /shop) ----------
+
+const GEAR = {
+    canca:   { field: "rod",  name: "🎣 Cần câu",      prices: [50000, 150000, 400000] },
+    dungcu:  { field: "tool", name: "🧰 Bộ đồ nghề",   prices: [50000, 150000, 400000] },
+    sungsan: { field: "hunt", name: "🏹 Dụng cụ săn",  prices: [50000, 150000, 400000] }
+};
+
+const GEAR_BONUS = 0.25;   // +25% tiền mỗi cấp
+const GEAR_CD = 0.10;      // nghỉ ngắn hơn 10% mỗi cấp
+const GEAR_MAX = 3;
+const SHIELD_PRICE = 30000;
+const SHIELD_MS = 12 * 3600 * 1000;
+const SHIELD_CAP_MS = 7 * 24 * 3600 * 1000;
+
+function gearLevel(user, field) {
+    return (user.gear && user.gear[field]) || 0;
+}
+
+function gearShopText(user) {
+
+    const lines = ["⚙️ NÂNG CẤP & TIỆN ÍCH", ""];
+
+    for (const id of Object.keys(GEAR)) {
+        const g = GEAR[id];
+        const lv = gearLevel(user, g.field);
+
+        lines.push(g.name + " (cấp " + lv + "/" + GEAR_MAX + ") — mã: " + id);
+        lines.push(lv >= GEAR_MAX ? "✅ Đã tối đa" : "💰 Cấp tiếp theo: " + formatMoney(g.prices[lv]));
+    }
+
+    lines.push("(+" + Math.round(GEAR_BONUS * 100) + "% tiền mỗi cấp, nghỉ ngắn hơn " + Math.round(GEAR_CD * 100) + "% mỗi cấp; dụng cụ săn còn giảm thiệt hại)");
+    lines.push("");
+    lines.push("🛡️ Khiên chống trộm 12 giờ — mã: khien — " + formatMoney(SHIELD_PRICE) + "/cái");
+    lines.push("Mua: /shop mua <mã>   (khiên: /shop mua khien 3 hoặc all)");
+
+    return lines.join("\n");
+}
+
+function buyGear(user, id) {
+
+    const g = GEAR[id];
+    const lv = gearLevel(user, g.field);
+
+    if (lv >= GEAR_MAX) return "✅ " + g.name + " đã đạt cấp tối đa.";
+
+    const price = g.prices[lv];
+
+    if (user.coins < price) {
+        return "💸 Không đủ tiền. Cần " + formatMoney(price) + ", bạn có " + formatMoney(user.coins);
+    }
+
+    addCoins(user, -price);
+
+    if (!user.gear) user.gear = {};
+    user.gear[g.field] = lv + 1;
+
+    addHistory(user, "Nâng cấp " + g.name + " lên cấp " + (lv + 1) + " (-" + formatMoney(price) + ")");
+    saveDB();
+
+    return "✅ Đã nâng cấp " + g.name + " lên cấp " + (lv + 1) + "/" + GEAR_MAX + "\n💵 Số dư: " + formatMoney(user.coins);
+}
+
+function buyShield(user, qtyArg) {
+
+    const isAll = ALLIN_WORDS.has(String(qtyArg || "").toLowerCase());
+    let qty = isAll ? Math.floor(user.coins / SHIELD_PRICE) : (qtyArg === undefined ? 1 : parseInt(qtyArg, 10));
+
+    if (!Number.isInteger(qty) || qty <= 0) {
+        return isAll
+            ? "💸 Không đủ tiền mua khiên (" + formatMoney(SHIELD_PRICE) + "/cái)."
+            : "❌ Dùng: /shop mua khien [số lượng | all]";
+    }
+
+    const now = Date.now();
+    const current = Math.max(now, user.shieldUntil || 0);
+    const room = Math.floor((now + SHIELD_CAP_MS - current) / SHIELD_MS);
+
+    if (room <= 0) return "🛡️ Khiên đã đạt tối đa 7 ngày.";
+
+    if (qty > room) qty = room;
+
+    const cost = qty * SHIELD_PRICE;
+
+    if (user.coins < cost) {
+        return "💸 Không đủ tiền. Cần " + formatMoney(cost) + ", bạn có " + formatMoney(user.coins);
+    }
+
+    addCoins(user, -cost);
+    user.shieldUntil = current + qty * SHIELD_MS;
+
+    addHistory(user, "Mua " + qty + " khiên chống trộm (-" + formatMoney(cost) + ")");
+    saveDB();
+
+    return "🛡️ Đã mua " + qty + " khiên. Được bảo vệ thêm " + fmtDuration(user.shieldUntil - now) + ".\n💵 Số dư: " + formatMoney(user.coins);
+}
+
+// Cấp đồ nghề → thưởng thêm + nghỉ ngắn hơn, KHÔNG viết lại hàm gốc
+function gearRun(user, field, slot, cooldown, run, isHunt) {
+
+    const lv = gearLevel(user, field);
+
+    if (!lv) return run();
+
+    const rec = user[slot];
+
+    // đã đủ thời gian nghỉ (sau khi rút ngắn) thì cho hàm gốc coi như hết nghỉ
+    if (rec && Date.now() - rec.last >= cooldown * (1 - GEAR_CD * lv)) rec.last = 0;
+
+    const lastBefore = rec ? rec.last : 0;
+    const coinsBefore = user.coins;
+
+    const out = run();
+
+    // hàm gốc chưa chạy (còn nghỉ) → không thưởng thêm
+    if (!rec || rec.last === lastBefore) return out;
+
+    const gained = user.coins - coinsBefore;
+    let extra = 0;
+    let note = "";
+
+    if (gained > 0) {
+        extra = Math.round(gained * GEAR_BONUS * lv);
+        note = "+" + formatMoney(extra);
+    } else if (gained < 0 && isHunt) {
+        extra = Math.min(-gained, Math.round(-gained * GEAR_BONUS * lv));
+        note = "giảm thiệt hại " + formatMoney(extra);
+    }
+
+    if (extra > 0) {
+        addCoins(user, extra);
+        saveDB();
+        return String(out) + "\n\n🛠️ Đồ nghề cấp " + lv + ": " + note;
+    }
+
+    return out;
+}
+
+// ---------- /crash — máy bay ----------
+
+function crashGame(user, args) {
+
+    if (!args.length) {
+        return (
+            "🚀 MÁY BAY (CRASH)\n\n" +
+            "Máy bay càng bay cao càng nhân tiền, nhưng có thể nổ bất cứ lúc nào.\n" +
+            "Bạn chọn trước mức muốn rút. Bay qua mức đó là thắng.\n\n" +
+            "/crash <cược> [mức rút]\n" +
+            "Ví dụ: /crash 10000 2.5  (mặc định rút ở x2)\n" +
+            "/crash all 3  (all-in, rút ở x3)"
+        );
+    }
+
+    const bet = parseAmount(args[0]);
+
+    if (!Number.isFinite(bet) || bet <= 0) return "❌ Dùng: /crash <tiền cược> [mức rút, vd 2.5]";
+
+    if (!canUseBet(user, bet)) return "💸 Không đủ tiền. Số dư: " + formatMoney(user.coins);
+
+    let target = 2;
+
+    if (args[1] !== undefined) {
+        target = Number(String(args[1]).toLowerCase().replace(/^x/, "").replace(/x$/, "").replace(",", "."));
+    }
+
+    if (!Number.isFinite(target) || target < 1.1 || target > 100) {
+        return "❌ Mức rút phải từ x1.1 đến x100 (ví dụ /crash 10000 2.5)";
+    }
+
+    // xác suất bay qua mức t = 0.97 / t  → nhà cái chỉ lợi thế 3%, càng tham càng khó
+    const r = Math.random();
+    const crash = Math.min(1000, Math.max(1, Math.floor((0.97 / (1 - r)) * 100) / 100));
+
+    const won = crash >= target;
+    const profit = won ? Math.round(bet * (target - 1)) : -bet;
+
+    addCoins(user, profit);
+
+    user.stats.games++;
+
+    if (won) user.stats.wins++;
+    else user.stats.losses++;
+
+    addExp(user, 30);
+    saveDB();
+
+    return (
+        "🚀 MÁY BAY (CRASH)\n\n" +
+        "🎯 Bạn rút ở: x" + target.toFixed(2) + "\n" +
+        "💥 Máy bay nổ ở: x" + crash.toFixed(2) + "\n\n" +
+        (won ? "🎉 RÚT KỊP! " : "💀 NỔ TRƯỚC KHI RÚT! ") + formatMoneySigned(profit) + "\n" +
+        "💵 Số dư: " + formatMoney(user.coins)
+    );
+}
+
+// ---------- /trom — trộm tiền người khác ----------
+
+const TROM_COOLDOWN = 20 * 60 * 1000;
+const TROM_PROTECT_MS = 10 * 60 * 1000;
+const TROM_SUCCESS = 0.4;
+const TROM_MIN_THIEF = 5000;
+const TROM_MIN_VICTIM = 20000;
+const TROM_MAX_TAKE = 2000000;
+
+function tromCommand(user, event) {
+
+    const senderID = String(event.senderID || "unknown");
+    const targetID = event.messageReply && event.messageReply.senderID;
+
+    if (!targetID) return "❌ Trả lời (reply) tin nhắn của người bạn muốn trộm rồi gõ /trom";
+
+    if (String(targetID) === senderID) return "❌ Không thể tự trộm chính mình.";
+
+    if (typeof AI_PLAYER_ID !== "undefined" && String(targetID) === AI_PLAYER_ID) {
+        return "🤖 AI canh tiền kỹ lắm, đừng thử.";
+    }
+
+    const now = Date.now();
+
+    if (!user.trom) user.trom = { last: 0, protectUntil: 0 };
+
+    const wait = TROM_COOLDOWN - (now - user.trom.last);
+
+    if (wait > 0) return "🥷 Vừa ra tay xong, nấp " + fmtDuration(wait) + " nữa đã.";
+
+    if (user.coins < TROM_MIN_THIEF) {
+        return "💸 Cần ít nhất " + formatMoney(TROM_MIN_THIEF) + " để lỡ bị bắt còn có tiền nộp phạt.";
+    }
+
+    const victim = getUser(targetID, (event.messageReply && event.messageReply.senderName) || "Người chơi");
+
+    if (!victim.trom) victim.trom = { last: 0, protectUntil: 0 };
+
+    if ((victim.shieldUntil || 0) > now) return "🛡️ " + victim.name + " đang có khiên chống trộm!";
+
+    if (victim.trom.protectUntil > now) return "⏳ " + victim.name + " vừa bị trộm, đang được bảo vệ " + fmtDuration(victim.trom.protectUntil - now) + ".";
+
+    if (victim.coins < TROM_MIN_VICTIM) return "🪹 " + victim.name + " nghèo quá, không đáng để trộm.";
+
+    user.trom.last = now;
+
+    if (Math.random() < TROM_SUCCESS) {
+
+        const pct = rand(5, 15) / 100;
+        const take = Math.min(victim.coins, TROM_MAX_TAKE, Math.max(1000, Math.floor(victim.coins * pct)));
+
+        addCoins(victim, -take);
+        addCoins(user, take);
+
+        victim.trom.protectUntil = now + TROM_PROTECT_MS;
+
+        addHistory(user, "Trộm " + formatMoney(take) + " của " + victim.name);
+        addHistory(victim, "Bị " + user.name + " trộm " + formatMoney(take));
+        saveDB();
+
+        return (
+            "🥷 TRỘM THÀNH CÔNG!\n\n" +
+            user.name + " lẻn vào túi " + victim.name + " và lấy " + formatMoney(take) + "\n" +
+            "💵 Số dư của bạn: " + formatMoney(user.coins)
+        );
+    }
+
+    const fine = Math.min(user.coins, Math.max(5000, Math.floor(user.coins * 0.05)));
+
+    addCoins(user, -fine);
+    addCoins(victim, fine);
+
+    addHistory(user, "Trộm hụt, đền " + formatMoney(fine) + " cho " + victim.name);
+    addHistory(victim, "Nhận " + formatMoney(fine) + " tiền đền từ " + user.name + " (trộm hụt)");
+    saveDB();
+
+    return (
+        "🚨 BỊ BẮT QUẢ TANG!\n\n" +
+        user.name + " trộm hụt và phải đền " + formatMoney(fine) + " cho " + victim.name + "\n" +
+        "💵 Số dư của bạn: " + formatMoney(user.coins)
+    );
+}
+
+// ---------- túi tiền rơi ngẫu nhiên + /nhat ----------
+
+const DROP_CFG = {
+    minGapMs: 90 * 60 * 1000,   // cách nhau ít nhất 90 phút
+    chancePerTick: 0.003,       // mỗi 30 giây (≈ 1 lần / 2-3 giờ)
+    durationMs: 90 * 1000,
+    hourFrom: 8,
+    hourTo: 23,
+    minTotal: 20000,
+    maxTotal: 100000
+};
+
+function dropState() {
+    if (!db.drop || typeof db.drop !== "object") db.drop = { active: null, lastAt: 0 };
+    return db.drop;
+}
+
+// chia total thành n phần ngẫu nhiên, tổng đúng bằng total
+function dropSplit(total, n) {
+
+    const w = Array.from({ length: n }, () => 0.5 + Math.random());
+    const sum = w.reduce((a, b) => a + b, 0);
+    const parts = w.map(x => Math.max(1, Math.floor(total * x / sum)));
+
+    parts[0] += total - parts.reduce((a, b) => a + b, 0);
+
+    return parts;
+}
+
+function spawnDrop(threadID, total, n) {
+
+    const d = dropState();
+
+    d.active = {
+        threadID: String(threadID),
+        packets: dropSplit(total, n),
+        claimed: {},
+        expiresAt: Date.now() + DROP_CFG.durationMs
+    };
+
+    d.lastAt = Date.now();
+    saveDB();
+
+    return (
+        "💰 TÚI TIỀN RƠI!\n\n" +
+        "Có " + n + " túi (tổng " + formatMoney(total) + ") vừa rơi ra.\n" +
+        "Gõ /nhat nhanh tay để nhặt! (" + Math.round(DROP_CFG.durationMs / 1000) + " giây, mỗi người 1 túi)"
+    );
+}
+
+async function dropTick(api) {
+
+    const d = dropState();
+    const now = Date.now();
+
+    if (d.active && now > d.active.expiresAt) {
+
+        const a = d.active;
+
+        d.active = null;
+        saveDB();
+
+        if (a.packets.length) {
+            try {
+                await api.sendMessage("⌛ Hết giờ, còn " + a.packets.length + " túi bay mất.", a.threadID);
+            } catch (e) { /* bỏ qua */ }
+        }
+
+        return;
+    }
+
+    if (d.active || db.dropEnabled === false) return;
+
+    const thread = CONFIG.DEFAULT_THREAD_ID;
+
+    if (!thread) return;
+    if (now - d.lastAt < DROP_CFG.minGapMs) return;
+
+    const hour = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", hour12: false })) % 24;
+
+    if (hour < DROP_CFG.hourFrom || hour >= DROP_CFG.hourTo) return;
+    if (Math.random() >= DROP_CFG.chancePerTick) return;
+
+    const total = rand(DROP_CFG.minTotal / 1000, DROP_CFG.maxTotal / 1000) * 1000;
+    const text = spawnDrop(thread, total, rand(3, 5));
+
+    try {
+        await api.sendMessage(text, thread);
+    } catch (e) { /* bỏ qua */ }
+}
+
+function nhatCommand(user, event) {
+
+    const d = dropState();
+    const a = d.active;
+    const senderID = String(event.senderID || "unknown");
+
+    if (!a || Date.now() > a.expiresAt) return "🤷 Không có túi tiền nào đang rơi.";
+
+    if (String(event.threadID) !== a.threadID) return "🤷 Túi tiền đang rơi ở nhóm khác.";
+
+    if (a.claimed[senderID]) return "😅 Bạn đã nhặt một túi rồi, nhường người khác nhé!";
+
+    const amount = a.packets.shift();
+
+    if (amount === undefined) return "💨 Hết túi mất rồi, chậm một nhịp!";
+
+    a.claimed[senderID] = amount;
+
+    addCoins(user, amount);
+    addHistory(user, "Nhặt túi tiền rơi +" + formatMoney(amount));
+
+    const left = a.packets.length;
+
+    if (!left) d.active = null;
+
+    saveDB();
+
+    return "💰 " + user.name + " nhặt được " + formatMoney(amount) + "!" + (left ? " (còn " + left + " túi)" : " — đã hết túi!");
+}
+
+// Admin: /roitien [tổng] [số túi]  |  /roitien tat|bat (tắt/bật rơi tự động)
+function roiTienCommand(event, user, args) {
+
+    if (!isAdmin(event.senderID || "unknown", user)) return "❌ Chỉ ADMIN mới dùng được lệnh này.";
+
+    const sub = String(args[0] || "").toLowerCase();
+
+    if (sub === "tat" || sub === "bat") {
+        db.dropEnabled = sub === "bat";
+        saveDB();
+        return "✅ Túi tiền rơi tự động: " + (db.dropEnabled ? "BẬT" : "TẮT");
+    }
+
+    const d = dropState();
+
+    if (d.active && Date.now() <= d.active.expiresAt) return "❌ Đang có túi tiền rơi rồi.";
+
+    const total = args[0] ? parseAmount(args[0]) : rand(DROP_CFG.minTotal / 1000, DROP_CFG.maxTotal / 1000) * 1000;
+    const n = args[1] ? parseInt(args[1], 10) : rand(3, 5);
+
+    if (!Number.isFinite(total) || total < 1000) return "❌ Dùng: /roitien [tổng tiền] [số túi 1-10]";
+    if (!Number.isInteger(n) || n < 1 || n > 10) return "❌ Số túi phải từ 1 đến 10.";
+
+    return spawnDrop(event.threadID, Math.round(total), n);
+}
+
+// ---------- /tuido ----------
+
+function tuidoCommand(user) {
+
+    const now = Date.now();
+    const lines = ["🎒 TÚI ĐỒ — " + user.name, ""];
+
+    for (const id of Object.keys(GEAR)) {
+        const g = GEAR[id];
+        lines.push(g.name + ": cấp " + gearLevel(user, g.field) + "/" + GEAR_MAX);
+    }
+
+    lines.push("🛡️ Khiên chống trộm: " + ((user.shieldUntil || 0) > now ? "còn " + fmtDuration(user.shieldUntil - now) : "không có"));
+
+    const t = user.trom && user.trom.last ? Math.max(0, TROM_COOLDOWN - (now - user.trom.last)) : 0;
+
+    lines.push("🥷 Trộm: " + (t > 0 ? "nghỉ " + fmtDuration(t) : "sẵn sàng"));
+    lines.push("");
+    lines.push("Mua đồ: /shop");
+
+    return lines.join("\n");
+}
+
 function taiXiu(user, args) {
     return rigWrap("taixiu", user, args, taiXiu__orig);
 }
@@ -7639,6 +8163,29 @@ function baucua(user, args) {
 
 function rpsGame(user, choice, betArg) {
     return rigWrap("rps", user, [choice, betArg], (u, a) => rpsGame__orig(u, a[0], a[1]));
+}
+
+function fishing(user) {
+    return gearRun(user, "rod", "fishing", CONFIG.FISHING_COOLDOWN_MS, () => fishing__orig(user), false);
+}
+
+function work(user) {
+    return gearRun(user, "tool", "work", CONFIG.WORK_COOLDOWN_MS, () => work__orig(user), false);
+}
+
+function hunt(user) {
+    return gearRun(user, "hunt", "hunt", CONFIG.HUNT_COOLDOWN_MS, () => hunt__orig(user), true);
+}
+
+function shopCommand(user, args) {
+    const sub = String(args[0] || "").toLowerCase();
+    if (!args.length) return shopCommand__orig(user, args) + "\n\n" + gearShopText(user);
+    if (sub === "mua") {
+        const id = String(args[1] || "").toLowerCase();
+        if (GEAR[id]) return buyGear(user, id);
+        if (id === "khien") return buyShield(user, args[2]);
+    }
+    return shopCommand__orig(user, args);
 }
 
 async function handleCommand(
@@ -7698,14 +8245,8 @@ async function handleCommand(
 
     const commandStart = Date.now();
 
-    // ALL-IN: "all" / "allin" / "het" → toàn bộ tiền mặt
-    if (ALLIN_COMMANDS.has(command)) {
-        for (let i = 0; i < args.length; i++) {
-            if (ALLIN_WORDS.has(String(args[i]).toLowerCase())) {
-                args[i] = String(Math.max(0, Math.floor(user.coins)));
-            }
-        }
-    }
+    // "all" / "allin" / "het" / "max" → toàn bộ tiền (tuỳ lệnh)
+    resolveAllIn(command, args, user);
 
     // Chặn user bị /cam khỏi các lệnh game/kinh tế
     if (user.banned && RESTRICTED_WHEN_BANNED.has(command)) {
@@ -8605,6 +9146,37 @@ async function handleCommand(
 
                 return api.sendMessage(rigCommand(event, args), event.threadID);
             }
+
+            case "crash": {
+
+                const coinsBefore = user.coins;
+                const msg = crashGame(user, args);
+
+                if (args.length) {
+                    ensureQuest(user);
+                    user.quest.gamesPlayed++;
+                    trackWeekly(user, user.coins - coinsBefore);
+                    saveDB();
+                }
+
+                return api.sendMessage(msg, event.threadID);
+            }
+
+            case "trom":
+
+                return api.sendMessage(tromCommand(user, event), event.threadID);
+
+            case "nhat":
+
+                return api.sendMessage(nhatCommand(user, event), event.threadID);
+
+            case "roitien":
+
+                return api.sendMessage(roiTienCommand(event, user, args), event.threadID);
+
+            case "tuido":
+
+                return api.sendMessage(tuidoCommand(user), event.threadID);
 
             case "hengio":
 
@@ -9659,6 +10231,7 @@ fca.login(
                 autoWeather(api);
                 checkAlarms(api);
                 checkDebtSeizures(api);
+                dropTick(api).catch(e => console.log("Drop error:", e.message));
                 xiaomiOta.dailyCheck(api).catch(e => console.log("OTA daily error:", e.message));
                 autoUpdate.tick(api).catch(e => console.log("Auto update error:", e.message));
                 aiEconomyTick();
@@ -9668,4 +10241,4 @@ fca.login(
 
     }
 );
-// update fix bug 1.6.2 - 2026-12-13
+// update tienkj 20:41 1.6.5 - 2026-12-15

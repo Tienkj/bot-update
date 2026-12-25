@@ -1,115 +1,117 @@
-Bot Update
+Bot Updater
 
-Hệ thống bot updater hỗ trợ cập nhật bot từ xa bằng manifest được xác thực chữ ký số Ed25519.
+Hệ thống cập nhật bot từ xa bằng manifest được xác thực chữ ký số Ed25519.
 
-Phiên bản Stable
+Lịch sử phiên bản Stable
 
-Stable 1.5.4
+1.5.4
 
-- Tối ưu lệnh "/thaydoi": chỉ hiển thị phiên bản hiện tại và bản cập nhật lớn gần nhất.
+• Tối ưu lệnh /thaydoi: chỉ hiển thị phiên bản hiện tại và bản cập nhật lớn gần nhất.
 
-Stable 1.5.3
+1.5.3
 
-- Bổ sung lệnh "/thaydoi" và "/help thaydoi" để xem lịch sử cập nhật gần đây.
+• Bổ sung lệnh /thaydoi và /help thaydoi để xem lịch sử cập nhật gần đây.
 
-Stable 1.5.2
+1.5.2
 
-- Bổ sung lệnh "/system" dành cho quản trị viên, hiển thị CPU, RAM, dung lượng ổ đĩa gốc và lưu lượng mạng.
-- Bổ sung "/cambot" và "/gocambot" để chặn hoặc bỏ chặn người dùng trên toàn hệ thống.
-- Giữ nguyên chức năng "/cam" chỉ áp dụng trong nhóm.
+• Bổ sung lệnh /system cho quản trị viên: hiển thị CPU, RAM, dung lượng ổ đĩa gốc và lưu lượng mạng.
+• Bổ sung /cambot và /gocambot để chặn hoặc bỏ chặn người dùng trên toàn hệ thống.
+• Lệnh /cam vẫn chỉ áp dụng trong nhóm.
 
-Stable 1.5.0
+1.5.0
 
-- Bổ sung Lucky Box sử dụng tiền ảo, giới hạn một lần mua mỗi người dùng trong ngày theo múi giờ Việt Nam.
-- Tự động thử gửi lại thông báo thời tiết khi gặp lỗi kết nối tạm thời.
-- Lưu ngày đã gửi để tránh gửi trùng sau khi bot khởi động lại.
-- Bổ sung "/version". Sử dụng "/help kinhte" để xem chi phí và tỷ lệ Lucky Box.
-
----
+• Bổ sung Lucky Box dùng tiền ảo, mỗi người được mua một lần mỗi ngày (theo múi giờ Việt Nam). Xem chi phí và tỷ lệ bằng /help kinhte.
+• Tự động thử gửi lại thông báo thời tiết khi gặp lỗi kết nối tạm thời.
+• Lưu ngày đã gửi để tránh gửi trùng sau khi bot khởi động lại.
+• Bổ sung lệnh /version.
 
 Cấu trúc dự án
 
-Tệp| Chức năng
-"botbeta.js"| Mã nguồn bot
-"auto_update.js"| Bộ cập nhật tự động
-"update_tool.js"| Công cụ tạo khóa và manifest có chữ ký
-"manifest.json"| Manifest cập nhật được tạo trong quá trình build
+Tệp 	Chức năng
+botbeta.js 	Mã nguồn bot
+auto_update.js 	Bộ cập nhật tự động
+xiaomi_ota.js 	Mô-đun Xiaomi OTA
+update_tool.js 	Công cụ tạo khóa và manifest có chữ ký
+manifest.json 	Manifest cập nhật, được tạo khi build
 
 1. Tạo khóa Ed25519
 
 Chỉ cần thực hiện một lần. Yêu cầu Node.js 16 trở lên.
 
 node update_tool.js keygen
+Tệp được tạo 	Mô tả
+update-private.pem 	Khóa riêng, dùng để ký manifest
+update-public.txt 	Khóa công khai, dùng để cấu hình bot
 
-Công cụ sẽ tạo:
+⚠️ Tuyệt đối không commit update-private.pem vào repository, kể cả repository riêng tư.
 
-- "update-private.pem": khóa riêng, chỉ lưu trên máy cá nhân.
-- "update-public.txt": khóa công khai, có thể đưa vào cấu hình bot.
+Nên thêm vào .gitignore:
 
-Cảnh báo: Tuyệt đối không tải "update-private.pem" lên GitHub, kể cả repository riêng tư.
+update-private.pem
 
-2. Tạo manifest cập nhật
+2. Tạo manifest
 
-Khi các tệp nguồn được push lên nhánh "main", GitHub Actions sẽ:
+Tự động bằng GitHub Actions
 
-1. Đọc phiên bản từ footer cuối "botbeta.js", theo định dạng:
-   
-   // update tienkj <version> - YYYY-MM-DD
+Khi mã nguồn được push lên nhánh main, GitHub Actions sẽ:
 
-2. So sánh phiên bản với manifest Stable hiện tại.
-
-3. Kiểm tra phiên bản mới có lớn hơn phiên bản hiện tại hay không.
-
-4. Ký và cập nhật manifest bằng GitHub Actions Secret "UPDATE_PRIVATE_KEY".
+1. Đọc phiên bản từ dòng cuối của botbeta.js, theo định dạng:
+// update tienkj <version> - YYYY-MM-DD
+2. So sánh với phiên bản trong manifest Stable hiện tại.
+3. Kiểm tra phiên bản mới có lớn hơn hay không.
+4. Ký và cập nhật manifest bằng Actions Secret UPDATE_PRIVATE_KEY.
 
 Build thủ công
 
-Tạo bản Stable:
-
+# Stable
 node update_tool.js build 1.5.5 "Mo ta thay doi" stable
 
-Tạo bản Beta:
-
+# Beta
 node update_tool.js build 1.5.5-beta1 "Mo ta ban beta" beta
 
 Lưu ý:
 
-- Stable sử dụng mã nguồn từ nhánh "main".
-- Beta sử dụng mã nguồn từ nhánh "beta".
-- Build một kênh sẽ giữ nguyên kênh còn lại.
-- Phải push mã nguồn lên đúng nhánh trước khi build.
-- Sau khi build, push "manifest.json" lên nhánh "main".
-- Không chỉnh sửa thủ công nội dung payload trong manifest sau khi ký.
-- Nếu thay đổi bất kỳ tệp nào sau khi build, cần build lại manifest.
+• Stable dùng mã nguồn từ nhánh main, Beta dùng mã nguồn từ nhánh beta.
+• Build một kênh sẽ giữ nguyên kênh còn lại.
+• Phải push mã nguồn lên đúng nhánh trước khi build.
+• Sau khi build, push manifest.json lên nhánh main.
+• Không sửa nội dung payload trong manifest sau khi ký.
+• Nếu thay đổi bất kỳ tệp nguồn nào sau khi build, cần build lại manifest.
 
-Commit và push
+3. Phát hành
 
-git add botbeta.js auto_update.js xiaomi_ota.js update_tool.js manifest.json
+Push mã nguồn (ví dụ cho bản Stable):
+
+git add botbeta.js auto_update.js xiaomi_ota.js update_tool.js
 git commit -m "Release 1.5.5"
-git push
+git push origin main
 
-3. Cấu hình bot
+Nếu build thủ công, push tiếp manifest sau khi build (từ nhánh main):
 
-Sau khi "manifest.json" đã có trên nhánh "main", gửi các lệnh sau cho bot:
+git add manifest.json
+git commit -m "Update manifest 1.5.5"
+git push origin main
+
+4. Cấu hình bot
+
+Sau khi manifest.json đã có trên nhánh main, gửi lần lượt cho bot:
 
 /update set url https://raw.githubusercontent.com/Tienkj/bot-update/main/manifest.json
-/update set key <noi-dung-trong-update-public.txt>
+/update set key <nội-dung-trong-update-public.txt>
 /update mode notify
 /update check
+Lệnh 	Ý nghĩa
+set url 	Đặt địa chỉ manifest
+set key 	Đặt khóa công khai
+mode notify 	Chỉ thông báo khi có bản cập nhật
+check 	Kiểm tra bản cập nhật mới
 
-Trong đó:
+Chỉ chuyển sang chế độ auto sau khi đã kiểm tra xác thực chữ ký và có supervisor quản lý việc khởi động lại cũng như rollback.
 
-- "url": địa chỉ manifest.
-- "key": nội dung khóa công khai.
-- "notify": chế độ thông báo khi có bản cập nhật.
-- "check": kiểm tra cập nhật mới.
+Bảo mật
 
-Chỉ chuyển sang chế độ "auto" sau khi đã kiểm tra xác thực chữ ký và có supervisor quản lý khởi động lại cũng như rollback.
-
-4. Bảo mật
-
-- Không công khai khóa riêng "update-private.pem".
-- Không đưa khóa riêng vào mã nguồn hoặc GitHub.
-- Chỉ sử dụng manifest đã được ký bằng khóa riêng tương ứng.
-- Không sửa nội dung manifest sau khi ký.
-- Luôn kiểm tra chữ ký trước khi chấp nhận bản cập nhật.
+• Không công khai khóa riêng hoặc đưa khóa vào mã nguồn.
+• Nơi duy nhất trên GitHub được lưu khóa riêng là Actions Secret UPDATE_PRIVATE_KEY.
+• Chỉ dùng manifest được ký bằng khóa riêng tương ứng.
+• Không sửa manifest sau khi ký.
+• Luôn kiểm tra chữ ký trước khi chấp nhận bản cập nhật.

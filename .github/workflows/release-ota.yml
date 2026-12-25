@@ -29,34 +29,41 @@ jobs:
         with:
           node-version: 20
 
-      - name: Calculate next version
+      - name: Read and validate release version
         id: version
         shell: bash
         run: |
           VERSION=$(node <<'NODE'
           const fs = require('fs');
 
-          let current = '1.0.0';
+          const wrapper = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+          const payload = JSON.parse(wrapper.payload);
+          const current = payload.channels?.stable?.version;
+          const source = fs.readFileSync('botbeta.js', 'utf8');
+          const footer = source.match(
+            /^\/\/ update tienkj(?:\s+.+)?\s+(\d+\.\d+\.\d+) - \d{4}-\d{2}-\d{2}\s*$/m
+          );
 
-          if (fs.existsSync('manifest.json')) {
-            const wrapper = JSON.parse(
-              fs.readFileSync('manifest.json', 'utf8')
-            );
-            const payload = JSON.parse(wrapper.payload);
-            current = payload.channels.stable.version;
+          if (!/^\d+\.\d+\.\d+$/.test(current || '')) {
+            throw new Error('Stable version trong manifest không hợp lệ: ' + current);
+          }
+          if (!footer) {
+            throw new Error('Không tìm thấy footer version: // update tienkj <version> - YYYY-MM-DD');
           }
 
-          const parts = current.split('.').map(Number);
+          const parts = value => value.split('.').map(Number);
+          const previous = parts(current);
+          const next = parts(footer[1]);
+          const isNewer = next.some((part, index) =>
+            part > previous[index] &&
+            next.slice(0, index).every((prefix, prefixIndex) => prefix === previous[prefixIndex])
+          );
 
-          if (
-            parts.length !== 3 ||
-            parts.some(n => !Number.isInteger(n) || n < 0)
-          ) {
-            throw new Error('Version không hợp lệ: ' + current);
+          if (!isNewer) {
+            throw new Error(`Version mới ${footer[1]} phải lớn hơn stable hiện tại ${current}`);
           }
 
-          parts[2]++;
-          console.log(parts.join('.'));
+          console.log(footer[1]);
           NODE
           )
 

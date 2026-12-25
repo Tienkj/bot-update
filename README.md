@@ -45,6 +45,12 @@ Lenh tao:
 
 ## Tao manifest moi
 
+Ban stable duoc phat hanh tu dong khi cac file nguon duoc push len `main`.
+Workflow doc version tu footer cuoi `botbeta.js` theo dang
+`// update tienkj <version> - YYYY-MM-DD`, kiem tra version lon hon manifest
+stable hien tai, sau do ky va cap nhat manifest bang secret
+`UPDATE_PRIVATE_KEY` cua GitHub Actions.
+
 Sau khi sua code va cap nhat file trong thu muc repo:
 
 ```bash

@@ -61,8 +61,6 @@ Khi mã nguồn được push lên nhánh main, GitHub Actions sẽ:
 3. Kiểm tra phiên bản mới có lớn hơn hay không.
 4. Ký và cập nhật manifest bằng Actions Secret UPDATE_PRIVATE_KEY.
 
-Để phát hành Beta bằng GitHub Actions, cập nhật footer phiên bản trong `botbeta.js` trên nhánh `beta`, push mã nguồn lên nhánh đó, rồi chạy workflow **Build and Sign Beta OTA** trên nhánh `main`. Workflow kiểm tra phiên bản Beta mới hơn manifest hiện tại và tự commit manifest đã ký lên `main`.
-
 Build thủ công
 
 # Stable

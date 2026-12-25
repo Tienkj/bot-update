@@ -1,0 +1,110 @@
+name: Build and Sign Beta OTA
+
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: Release notes for the beta manifest
+        required: true
+        default: Version-only beta refresh; no source changes
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Checkout beta source
+        uses: actions/checkout@v4
+        with:
+          ref: beta
+          path: beta-source
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Read and validate beta version
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(node <<'NODE'
+          const fs = require('fs');
+
+          const wrapper = JSON.parse(fs.readFileSync('manifest.json', 'utf8'));
+          const payload = JSON.parse(wrapper.payload);
+          const current = payload.channels?.beta?.version;
+          const source = fs.readFileSync('beta-source/botbeta.js', 'utf8');
+          const footer = source.match(
+            /^\/\/ update tienkj\s+(\d+\.\d+\.\d+-beta\d+)\s+-\s+\d{4}-\d{2}-\d{2}\s*$/m
+          );
+
+          const parse = value => {
+            const match = /^(\d+)\.(\d+)\.(\d+)-beta(\d+)$/.exec(value || '');
+            return match ? match.slice(1).map(Number) : null;
+          };
+          const previous = parse(current);
+          const next = footer && parse(footer[1]);
+          if (!previous) {
+            throw new Error('Beta version trong manifest không hợp lệ: ' + current);
+          }
+          if (!next) {
+            throw new Error('Không tìm thấy footer beta version hợp lệ trong beta/botbeta.js');
+          }
+
+          const isNewer = next.some((part, index) =>
+            part > previous[index] &&
+            next.slice(0, index).every((prefix, prefixIndex) => prefix === previous[prefixIndex])
+          );
+          if (!isNewer) {
+            throw new Error(`Beta version mới ${footer[1]} phải lớn hơn ${current}`);
+          }
+
+          console.log(footer[1]);
+          NODE
+          )
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build and sign manifest
+        env:
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -e
+          test -n "$UPDATE_PRIVATE_KEY"
+
+          trap 'rm -f update-private.pem' EXIT
+
+          printf '%s' "$UPDATE_PRIVATE_KEY" > update-private.pem
+          chmod 600 update-private.pem
+
+          cp beta-source/botbeta.js beta-source/auto_update.js beta-source/xiaomi_ota.js .
+          node update_tool.js build "$VERSION" "$NOTES" beta
+
+      - name: Publish manifest to main
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add manifest.json
+
+          if git diff --cached --quiet; then
+            echo "Manifest không có thay đổi"
+            exit 0
+          fi
+
+          git commit -m "chore: publish beta OTA $VERSION"
+          git push origin HEAD:main

@@ -7,7 +7,7 @@ const { exec } = require("child_process");
 const xiaomiOta = require("./xiaomi_ota");
 const autoUpdate = require("./auto_update");
 
-const APP_VERSION = "1.6.5";
+const APP_VERSION = "1.7.1";
 
 // MỚI: dùng để vẽ ảnh profile / leaderboard dạng card.
 // Cần cài thêm: npm install canvas
@@ -2496,6 +2496,21 @@ Ví dụ: /taixiu tai 15tr   hoặc   /slots 20k
 
 ━━━━━━━━━━━━━━━━━━
 
+🏅 SỰ KIỆN & THÀNH TỰU
+
+/boss
+→ Xem boss thế giới (xuất hiện ngẫu nhiên, cả nhóm cùng đánh)
+/danhboss
+→ Ra đòn (nghỉ 60 giây). Hạ boss: chia thưởng theo sát thương, người kết liễu +20%
+
+/thanhtich
+→ Bộ sưu tập thành tựu, mở khoá là nhận thưởng
+
+/hu
+→ Xem hũ jackpot của /slots (thua góp 5%, 3 con 7️⃣ nổ hũ)
+
+━━━━━━━━━━━━━━━━━━
+
 📋 Đừng quên /nhiemvu mỗi ngày để nhận thêm thưởng, và /lichsu để xem lại lịch sử giao dịch.
 `;
 }
@@ -3660,7 +3675,7 @@ function duelGame(user, event, args) {
 // SLOTS
 // ============================================================
 
-function slots(user, args) {
+function slots__orig(user, args) {
 
     let bet =
         args.length ? parseAmount(args[0]) : 10000;
@@ -8188,6 +8203,350 @@ function shopCommand(user, args) {
     return shopCommand__orig(user, args);
 }
 
+// ============================================================
+// BẢN VÁ v3: boss thế giới + thành tựu + hũ jackpot
+// ============================================================
+
+["danhboss", "boss"].forEach(c => RESTRICTED_WHEN_BANNED.add(c));
+
+function fmtDur(ms) {
+    const m = Math.max(0, Math.ceil(ms / 60000));
+    return m >= 60 ? Math.floor(m / 60) + " giờ " + (m % 60) + " phút" : m + " phút";
+}
+
+function ensureAch(user) {
+    if (!user.ach || typeof user.ach !== "object") user.ach = {};
+    if (!user.ach.unlocked || typeof user.ach.unlocked !== "object") user.ach.unlocked = {};
+    return user.ach;
+}
+
+// ---------- BOSS THẾ GIỚI ----------
+
+const BOSS_CFG = {
+    minGapMs: 4 * 3600 * 1000,    // cách nhau ít nhất 4 giờ
+    chancePerTick: 0.001,         // mỗi 30 giây (sau khi đủ thời gian nghỉ)
+    durationMs: 30 * 60 * 1000,   // boss ở lại 30 phút
+    hourFrom: 9,
+    hourTo: 22,
+    attackCdMs: 60 * 1000,        // mỗi người đánh cách nhau 60 giây
+    leaderBonus: 0.2              // người kết liễu được thêm 20% quỹ thưởng
+};
+
+const BOSS_LIST = [
+    ["🐉", "Rồng Lửa"], ["👹", "Quỷ Vương"], ["🦖", "Khủng Long Chúa"],
+    ["🧟", "Zombie Khổng Lồ"], ["🦑", "Kraken Biển Sâu"]
+];
+
+function bossState() {
+    if (!db.boss || typeof db.boss !== "object") db.boss = { active: null, lastAt: 0, kills: 0 };
+    return db.boss;
+}
+
+function hpBar(cur, max) {
+    const n = 10;
+    const f = Math.max(0, Math.min(n, Math.ceil((cur / max) * n)));
+    return "█".repeat(f) + "░".repeat(n - f) + " " + Math.round((cur / max) * 100) + "%";
+}
+
+function spawnBoss(threadID) {
+
+    const b = bossState();
+    const pickBoss = BOSS_LIST[rand(0, BOSS_LIST.length - 1)];
+    const hp = rand(8, 15) * 1000;
+
+    b.active = {
+        emoji: pickBoss[0], name: pickBoss[1],
+        hp, maxHp: hp, pool: hp * 12,
+        threadID: String(threadID),
+        expiresAt: Date.now() + BOSS_CFG.durationMs,
+        hits: {}
+    };
+
+    b.lastAt = Date.now();
+    saveDB();
+
+    return (
+        "🚨 BOSS XUẤT HIỆN!\n\n" +
+        b.active.emoji + " " + b.active.name + "\n" +
+        "❤️ " + hpBar(hp, hp) + " (" + hp + " máu)\n" +
+        "🎁 Quỹ thưởng: " + formatMoney(b.active.pool) + "\n\n" +
+        "Cả nhóm gõ /danhboss để cùng hạ gục! (" + Math.round(BOSS_CFG.durationMs / 60000) + " phút)"
+    );
+}
+
+function bossStatus() {
+
+    const a = bossState().active;
+
+    if (!a || Date.now() > a.expiresAt) return "🤷 Hiện chưa có boss nào. Boss xuất hiện ngẫu nhiên trong nhóm, cứ chờ nhé!";
+
+    const top = Object.values(a.hits).sort((x, y) => y.dmg - x.dmg).slice(0, 5);
+
+    return (
+        a.emoji + " " + a.name + "\n" +
+        "❤️ " + hpBar(a.hp, a.maxHp) + " (" + a.hp + "/" + a.maxHp + ")\n" +
+        "🎁 Quỹ thưởng: " + formatMoney(a.pool) + "\n" +
+        "⏳ Còn " + fmtDur(a.expiresAt - Date.now()) + "\n" +
+        (top.length ? "\n🏅 Sát thương cao nhất:\n" + top.map((h, i) => (i + 1) + ". " + h.name + " — " + h.dmg).join("\n") + "\n" : "") +
+        "\nGõ /danhboss để ra đòn!"
+    );
+}
+
+function finishBoss(a, killerId) {
+
+    const totalDmg = Object.values(a.hits).reduce((s, h) => s + h.dmg, 0) || 1;
+    const bonus = Math.round(a.pool * BOSS_CFG.leaderBonus);
+    const share = a.pool - bonus;
+    const lines = [];
+
+    const ranked = Object.entries(a.hits).sort((x, y) => y[1].dmg - x[1].dmg);
+
+    for (const [id, h] of ranked) {
+
+        const reward = Math.floor(share * h.dmg / totalDmg) + (id === killerId ? bonus : 0);
+        const u = getUser(id, h.name);
+
+        addCoins(u, reward);
+
+        const ach = ensureAch(u);
+        ach.boss = (ach.boss || 0) + 1;
+
+        addHistory(u, "Hạ " + a.name + ": +" + formatMoney(reward));
+
+        lines.push((lines.length + 1) + ". " + h.name + " — " + h.dmg + " sát thương → " + formatMoney(reward) + (id === killerId ? " 🗡️ (kết liễu)" : ""));
+    }
+
+    return "🏆 " + a.emoji + " " + a.name + " ĐÃ BỊ HẠ GỤC!\n\n" + lines.slice(0, 10).join("\n");
+}
+
+function danhBossCommand(user, event) {
+
+    const b = bossState();
+    const a = b.active;
+    const now = Date.now();
+
+    if (!a || now > a.expiresAt) return "🤷 Hiện không có boss nào. Boss xuất hiện ngẫu nhiên trong nhóm!";
+
+    if (String(event.threadID) !== a.threadID) return "🤷 Boss đang ở nhóm khác.";
+
+    const id = String(event.senderID || "unknown");
+
+    if (!a.hits[id]) a.hits[id] = { dmg: 0, n: 0, last: 0, name: user.name };
+
+    const rec = a.hits[id];
+
+    rec.name = user.name;
+
+    const wait = BOSS_CFG.attackCdMs - (now - rec.last);
+
+    if (wait > 0) return "⏳ Đang hồi sức, " + Math.ceil(wait / 1000) + " giây nữa mới đánh tiếp được.";
+
+    let dmg = rand(80, 200) + (user.level || 1) * 3;
+    const crit = Math.random() < 0.15;
+
+    if (crit) dmg *= 2;
+
+    dmg = Math.min(dmg, a.hp);
+    a.hp -= dmg;
+    rec.dmg += dmg;
+    rec.n++;
+    rec.last = now;
+
+    addExp(user, 10);
+
+    let text =
+        "⚔️ " + user.name + (crit ? " 💥 CHÍ MẠNG" : "") + " đánh " + a.emoji + " " + a.name + ": -" + dmg + " máu\n" +
+        "❤️ " + hpBar(a.hp, a.maxHp) + " (" + a.hp + "/" + a.maxHp + ")";
+
+    if (a.hp <= 0) {
+        text += "\n\n" + finishBoss(a, id);
+        b.active = null;
+        b.kills = (b.kills || 0) + 1;
+    }
+
+    saveDB();
+
+    return text;
+}
+
+function bossCommand(event, user, args) {
+
+    const sub = String(args[0] || "").toLowerCase();
+
+    if (sub === "danh") return danhBossCommand(user, event);
+
+    if (sub === "spawn" || sub === "tat" || sub === "bat") {
+
+        if (!isAdmin(event.senderID || "unknown", user)) return "❌ Chỉ ADMIN mới dùng được lệnh này.";
+
+        if (sub === "tat" || sub === "bat") {
+            db.bossEnabled = sub === "bat";
+            saveDB();
+            return "✅ Boss tự xuất hiện: " + (db.bossEnabled ? "BẬT" : "TẮT");
+        }
+
+        const a = bossState().active;
+
+        if (a && Date.now() <= a.expiresAt) return "❌ Đang có boss rồi.";
+
+        return spawnBoss(event.threadID);
+    }
+
+    return bossStatus();
+}
+
+async function bossTick(api) {
+
+    const b = bossState();
+    const now = Date.now();
+
+    if (b.active && now > b.active.expiresAt) {
+
+        const a = b.active;
+
+        b.active = null;
+        saveDB();
+
+        try {
+            await api.sendMessage("💨 " + a.emoji + " " + a.name + " đã bỏ chạy (còn " + a.hp + "/" + a.maxHp + " máu). Không ai nhận thưởng!", a.threadID);
+        } catch (e) { /* bỏ qua */ }
+
+        return;
+    }
+
+    if (b.active || db.bossEnabled === false) return;
+
+    const thread = CONFIG.DEFAULT_THREAD_ID;
+
+    if (!thread) return;
+    if (now - b.lastAt < BOSS_CFG.minGapMs) return;
+
+    const hour = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", hour12: false })) % 24;
+
+    if (hour < BOSS_CFG.hourFrom || hour >= BOSS_CFG.hourTo) return;
+    if (Math.random() >= BOSS_CFG.chancePerTick) return;
+
+    const text = spawnBoss(thread);
+
+    try {
+        await api.sendMessage(text, thread);
+    } catch (e) { /* bỏ qua */ }
+}
+
+// ---------- THÀNH TỰU ----------
+
+const ACH_LIST = [
+    { id: "g10",     name: "🎮 Tân binh",            desc: "Chơi 10 ván",              reward: 5000,   prog: u => [u.stats.games, 10] },
+    { id: "g100",    name: "🎮 Dân chơi",            desc: "Chơi 100 ván",             reward: 30000,  prog: u => [u.stats.games, 100] },
+    { id: "g1000",   name: "🎮 Cao thủ",             desc: "Chơi 1000 ván",            reward: 200000, prog: u => [u.stats.games, 1000] },
+    { id: "w50",     name: "🏆 Hay thắng",           desc: "Thắng 50 ván",             reward: 30000,  prog: u => [u.stats.wins, 50] },
+    { id: "lv5",     name: "⭐ Level 5",             desc: "Đạt level 5",              reward: 20000,  prog: u => [u.level, 5] },
+    { id: "lv10",    name: "⭐ Level 10",            desc: "Đạt level 10",             reward: 80000,  prog: u => [u.level, 10] },
+    { id: "lv25",    name: "🌟 Level 25",            desc: "Đạt level 25",             reward: 300000, prog: u => [u.level, 25] },
+    { id: "rich1",   name: "💰 Triệu phú",           desc: "Có 1 triệu (mặt + tiết kiệm)",   reward: 20000,  prog: u => [u.coins + ((u.bank && u.bank.amount) || 0), 1000000] },
+    { id: "rich100", name: "🏦 Đại gia",             desc: "Có 100 triệu (mặt + tiết kiệm)", reward: 500000, prog: u => [u.coins + ((u.bank && u.bank.amount) || 0), 100000000] },
+    { id: "bank",    name: "🏧 Biết tiết kiệm",      desc: "Gửi tiết kiệm 1 triệu",    reward: 20000,  prog: u => [(u.bank && u.bank.amount) || 0, 1000000] },
+    { id: "streak7", name: "🔥 Chuyên cần",          desc: "Nhận /daily 7 ngày liền",  reward: 30000,  prog: u => [(u.daily && u.daily.streak) || 0, 7] },
+    { id: "boss",    name: "🐉 Thợ săn boss",        desc: "Cùng hạ gục 1 boss",       reward: 50000,  prog: u => [(u.ach && u.ach.boss) || 0, 1] },
+    { id: "jackpot", name: "💎 Con cưng thần may mắn", desc: "Nổ hũ jackpot /slots",   reward: 100000, prog: u => [(u.ach && u.ach.jackpot) || 0, 1] }
+];
+
+function thanhTichCommand(user) {
+
+    const ach = ensureAch(user);
+    const fresh = [];
+
+    for (const a of ACH_LIST) {
+
+        const p = a.prog(user);
+
+        if (p[0] >= p[1] && !ach.unlocked[a.id]) {
+            ach.unlocked[a.id] = Date.now();
+            addCoins(user, a.reward);
+            addHistory(user, "Thành tựu " + a.name + ": +" + formatMoney(a.reward));
+            fresh.push(a);
+        }
+    }
+
+    if (fresh.length) saveDB();
+
+    const done = ACH_LIST.filter(a => ach.unlocked[a.id]).length;
+
+    const lines = ACH_LIST.map(a => {
+        if (ach.unlocked[a.id]) return "✅ " + a.name + " — " + a.desc;
+        const p = a.prog(user);
+        return "⬜ " + a.name + " — " + a.desc + " (" + Math.min(p[0], p[1]).toLocaleString("vi-VN") + "/" + p[1].toLocaleString("vi-VN") + ")";
+    });
+
+    return (
+        (fresh.length
+            ? "🎉 MỞ KHOÁ THÀNH TỰU!\n" + fresh.map(a => a.name + "  " + formatMoneySigned(a.reward)).join("\n") + "\n\n"
+            : "") +
+        "🏅 THÀNH TỰU của " + user.name + " (" + done + "/" + ACH_LIST.length + ")\n\n" +
+        lines.join("\n")
+    );
+}
+
+// ---------- HŨ JACKPOT cho /slots ----------
+
+const JACKPOT_SEED = 50000;
+const JACKPOT_RATE = 0.05;
+
+function jackpotState() {
+    if (!db.jackpot || typeof db.jackpot !== "object" || !Number.isFinite(db.jackpot.pool)) {
+        db.jackpot = { pool: JACKPOT_SEED };
+    }
+    return db.jackpot;
+}
+
+function slotsWithJackpot(user, args) {
+
+    const before = user.coins;
+    const out = slots__orig(user, args);
+
+    // lỗi nhập / không đủ tiền → giữ nguyên
+    if (typeof out !== "string" || !out.startsWith("🎰 SLOTS")) return out;
+
+    const j = jackpotState();
+    const bet = args.length ? parseAmount(args[0]) : 10000;
+    let extra = "";
+
+    if (out.includes("7️⃣ | 7️⃣ | 7️⃣")) {
+
+        const win = j.pool;
+
+        addCoins(user, win);
+        j.pool = JACKPOT_SEED;
+
+        const ach = ensureAch(user);
+        ach.jackpot = (ach.jackpot || 0) + 1;
+
+        addHistory(user, "Nổ hũ jackpot " + formatMoney(win));
+
+        extra = "\n\n💎💎💎 JACKPOT!!! " + user.name + " nổ hũ " + formatMoneySigned(win) + "\n💵 Số dư: " + formatMoney(user.coins);
+
+    } else if (user.coins < before && Number.isFinite(bet) && bet > 0) {
+        j.pool += Math.max(1, Math.floor(bet * JACKPOT_RATE));
+    }
+
+    saveDB();
+
+    return out + extra + "\n\n💎 Hũ jackpot: " + formatMoney(j.pool);
+}
+
+function huCommand() {
+    return (
+        "💎 HŨ JACKPOT\n\n" +
+        "Hiện có: " + formatMoney(jackpotState().pool) + "\n" +
+        "Mỗi ván /slots thua góp " + Math.round(JACKPOT_RATE * 100) + "% tiền cược vào hũ.\n" +
+        "Ra 3 con 7️⃣ là nổ hũ!"
+    );
+}
+
+function slots(user, args) {
+    return slotsWithJackpot(user, args);
+}
+
 async function handleCommand(
     api,
     event
@@ -9177,6 +9536,23 @@ async function handleCommand(
             case "tuido":
 
                 return api.sendMessage(tuidoCommand(user), event.threadID);
+
+            case "boss":
+
+                return api.sendMessage(bossCommand(event, user, args), event.threadID);
+
+            case "danhboss":
+
+                return api.sendMessage(danhBossCommand(user, event), event.threadID);
+
+            case "thanhtich":
+            case "thanhtuu":
+
+                return api.sendMessage(thanhTichCommand(user), event.threadID);
+
+            case "hu":
+
+                return api.sendMessage(huCommand(), event.threadID);
 
             case "hengio":
 
@@ -10231,6 +10607,7 @@ fca.login(
                 autoWeather(api);
                 checkAlarms(api);
                 checkDebtSeizures(api);
+                bossTick(api).catch(e => console.log("Boss error:", e.message));
                 dropTick(api).catch(e => console.log("Drop error:", e.message));
                 xiaomiOta.dailyCheck(api).catch(e => console.log("OTA daily error:", e.message));
                 autoUpdate.tick(api).catch(e => console.log("Auto update error:", e.message));
@@ -10241,4 +10618,4 @@ fca.login(
 
     }
 );
-// update tienkj 1.7.0 - 2026-12-25
+// update tienkj 20:41 1.7.1 - 2026-12-26

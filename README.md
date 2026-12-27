@@ -1,86 +1,117 @@
-# bot-update
+Bot Updater
 
-# Bot updater
+Hệ thống cập nhật bot từ xa bằng manifest được xác thực chữ ký số Ed25519.
 
-## Stable 1.5.4
+Lịch sử phiên bản Stable
 
-- Keeps `/thaydoi` concise: current release plus the latest major update.
+1.5.4
 
-## Stable 1.5.3
+• Tối ưu lệnh /thaydoi: chỉ hiển thị phiên bản hiện tại và bản cập nhật lớn gần nhất.
 
-- Adds `/thaydoi` and `/help thaydoi` with recent release notes.
+1.5.3
 
-## Stable 1.5.2
+• Bổ sung lệnh /thaydoi và /help thaydoi để xem lịch sử cập nhật gần đây.
 
-- Adds admin-only `/system` status for CPU, RAM, root disk, and 1-second network throughput.
-- Adds `/cambot` and `/gocambot` to globally block or restore a user (reply to their message).
-- Keeps the existing group-only `/cam` behavior.
+1.5.2
 
-## Stable 1.5.0
+• Bổ sung lệnh /system cho quản trị viên: hiển thị CPU, RAM, dung lượng ổ đĩa gốc và lưu lượng mạng.
+• Bổ sung /cambot và /gocambot để chặn hoặc bỏ chặn người dùng trên toàn hệ thống.
+• Lệnh /cam vẫn chỉ áp dụng trong nhóm.
 
-- Adds a virtual-currency Lucky Box, limited to one purchase per user per Vietnam calendar day.
-- Retries the daily weather send after transient messaging connection errors and stores the sent date to avoid duplicate sends after restarts.
-- Adds `/version`; run `/help kinhte` for Lucky Box cost and odds.
+1.5.0
 
-Repo nay chua ma bot va bo cap nhat co ky so Ed25519.
+• Bổ sung Lucky Box dùng tiền ảo, mỗi người được mua một lần mỗi ngày (theo múi giờ Việt Nam). Xem chi phí và tỷ lệ bằng /help kinhte.
+• Tự động thử gửi lại thông báo thời tiết khi gặp lỗi kết nối tạm thời.
+• Lưu ngày đã gửi để tránh gửi trùng sau khi bot khởi động lại.
+• Bổ sung lệnh /version.
 
-## File
+Cấu trúc dự án
 
-- `botbeta.js`: ma bot.
-- `auto_update.js`: bo cap nhat.
-- `update_tool.js`: tao khoa va manifest da ky.
-- `manifest.json`: duoc tao tren may chay lenh build, sau do commit/push len GitHub.
+Tệp 	Chức năng
+botbeta.js 	Mã nguồn bot
+auto_update.js 	Bộ cập nhật tự động
+xiaomi_ota.js 	Mô-đun Xiaomi OTA
+update_tool.js 	Công cụ tạo khóa và manifest có chữ ký
+manifest.json 	Manifest cập nhật, được tạo khi build
 
-## Tao khoa (chi lam mot lan)
+1. Tạo khóa Ed25519
 
-Can Node.js 16+:
+Chỉ cần thực hiện một lần. Yêu cầu Node.js 16 trở lên.
 
-```bash
 node update_tool.js keygen
-```
+Tệp được tạo 	Mô tả
+update-private.pem 	Khóa riêng, dùng để ký manifest
+update-public.txt 	Khóa công khai, dùng để cấu hình bot
 
-Lenh tao:
-- `update-private.pem`: khoa rieng, chi giu tren may cua ban, KHONG upload GitHub.
-- `update-public.txt`: khoa cong khai, co the sao chep vao bot.
+⚠️ Tuyệt đối không commit update-private.pem vào repository, kể cả repository riêng tư.
 
-## Tao manifest moi
+Nên thêm vào .gitignore:
 
-Ban stable duoc phat hanh tu dong khi cac file nguon duoc push len `main`.
-Workflow doc version tu footer cuoi `botbeta.js` theo dang
-`// update tienkj <version> - YYYY-MM-DD`, kiem tra version lon hon manifest
-stable hien tai, sau do ky va cap nhat manifest bang secret
-`UPDATE_PRIVATE_KEY` cua GitHub Actions.
+update-private.pem
 
-Sau khi sua code va cap nhat file trong thu muc repo:
+2. Tạo manifest
 
-```bash
-node update_tool.js build 1.4.3 "Mo ta thay doi" stable
-# Beta releases require a beta version suffix and read files from branch beta:
-node update_tool.js build 1.4.3-beta1 "Mo ta ban beta" beta
-```
+Tự động bằng GitHub Actions
 
-Lenh chi cap nhat kenh duoc chon va giu nguyen kenh con lai. File stable duoc tai
-tu nhanh `main`, file beta tu nhanh `beta`. Hay push cac file nguon len dung nhanh
-truoc khi build, sau do push `manifest.json` len `main`. Manifest duoc ky bang khoa rieng.
-Sau do:
+Khi mã nguồn được push lên nhánh main, GitHub Actions sẽ:
 
-```bash
-git add botbeta.js auto_update.js xiaomi_ota.js update_tool.js manifest.json
-git commit -m "Release 1.4.3"
-git push
-```
+1. Đọc phiên bản từ dòng cuối của botbeta.js, theo định dạng:
+// update tienkj <version> - YYYY-MM-DD
+2. So sánh với phiên bản trong manifest Stable hiện tại.
+3. Kiểm tra phiên bản mới có lớn hơn hay không.
+4. Ký và cập nhật manifest bằng Actions Secret UPDATE_PRIVATE_KEY.
 
-Khong sua tay noi dung payload trong manifest sau khi ky. Neu sua bat ky file nao sau khi build, phai build lai manifest.
+Build thủ công
 
-## Cau hinh bot
+# Stable
+node update_tool.js build 1.5.5 "Mo ta thay doi" stable
 
-Sau khi repo co `manifest.json` tren nhanh `main`, gui lenh cho bot:
+# Beta
+node update_tool.js build 1.5.5-beta1 "Mo ta ban beta" beta
 
-```
+Lưu ý:
+
+• Stable dùng mã nguồn từ nhánh main, Beta dùng mã nguồn từ nhánh beta.
+• Build một kênh sẽ giữ nguyên kênh còn lại.
+• Phải push mã nguồn lên đúng nhánh trước khi build.
+• Sau khi build, push manifest.json lên nhánh main.
+• Không sửa nội dung payload trong manifest sau khi ký.
+• Nếu thay đổi bất kỳ tệp nguồn nào sau khi build, cần build lại manifest.
+
+3. Phát hành
+
+Push mã nguồn (ví dụ cho bản Stable):
+
+git add botbeta.js auto_update.js xiaomi_ota.js update_tool.js
+git commit -m "Release 1.5.5"
+git push origin main
+
+Nếu build thủ công, push tiếp manifest sau khi build (từ nhánh main):
+
+git add manifest.json
+git commit -m "Update manifest 1.5.5"
+git push origin main
+
+4. Cấu hình bot
+
+Sau khi manifest.json đã có trên nhánh main, gửi lần lượt cho bot:
+
 /update set url https://raw.githubusercontent.com/Tienkj/bot-update/main/manifest.json
-/update set key <noi-dung-trong-update-public.txt>
+/update set key <nội-dung-trong-update-public.txt>
 /update mode notify
 /update check
-```
+Lệnh 	Ý nghĩa
+set url 	Đặt địa chỉ manifest
+set key 	Đặt khóa công khai
+mode notify 	Chỉ thông báo khi có bản cập nhật
+check 	Kiểm tra bản cập nhật mới
 
-Chi chuyen sang `auto` sau khi da kiem tra ky va co supervisor quan ly restart/rollback. Khong dua `update-private.pem` len GitHub, ke ca repo private.
+Chỉ chuyển sang chế độ auto sau khi đã kiểm tra xác thực chữ ký và có supervisor quản lý việc khởi động lại cũng như rollback.
+
+Bảo mật
+
+• Không công khai khóa riêng hoặc đưa khóa vào mã nguồn.
+• Nơi duy nhất trên GitHub được lưu khóa riêng là Actions Secret UPDATE_PRIVATE_KEY.
+• Chỉ dùng manifest được ký bằng khóa riêng tương ứng.
+• Không sửa manifest sau khi ký.
+• Luôn kiểm tra chữ ký trước khi chấp nhận bản cập nhật.
